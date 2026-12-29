@@ -56,6 +56,9 @@ export class Soundscape {
   quiet(){
     if(!this.ctx)return;
     this.master.gain.setTargetAtTime(0,this.ctx.currentTime,.045);
+    this.stopThunder();
+  }
+  stopThunder(){
     for(const r of this.rumbles){
       r.gain.gain.cancelScheduledValues(this.ctx.currentTime);
       r.gain.gain.setTargetAtTime(0,this.ctx.currentTime,.05);

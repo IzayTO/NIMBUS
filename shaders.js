@@ -1,3 +1,4 @@
+import {fieldFragment,scattering} from './discharge.js';
 import {atmosphere} from './atmosphere.js';
 // GLSL ES 3.00. Solo se requieren formatos filtrables del núcleo de WebGL 2.
 export const vertex = `#version 300 es
@@ -79,6 +80,8 @@ void main() {
     frag=vec4(sqrt(clamp(integral*.32,0.,1.)),0.,0.,1.);
 }`;
 
+export const charge = header + fieldFragment;
+
 export const volume = header + `
 uniform sampler2D uShadow, uHistory;
 uniform float uTime, uFrame, uHistoryWeight, uStep;
@@ -108,6 +111,7 @@ float hg(float mu,float g) {
 }
 
 ${atmosphere}
+${scattering}
 vec3 sky(vec3 rd, float mu, vec3 sunColor) {
     float h=rd.y;
     vec3 lower=vec3(.125,.086,.089);
@@ -167,7 +171,18 @@ void main() {
     vec3 bg=sky(rd,mu,sunColor);
     vec2 hit=slab(uEye,safeInv(rd));
     float t=hit.x;
+    // RG guarda la distancia lineal del canal y BA su emisión HDR.
+    // Integramos hasta esa distancia con las mismas muestras que la nube.
     float T=1., weightedDepth=0.;
+    float arcDistance=-1., transmission=1.;
+    vec2 emission=vec2(0.);
+    if(uChannel){
+        vec4 stroke=texelFetch(uDischarge,ivec2(gl_FragCoord.xy),0);
+        if(stroke.b+stroke.a>0.){
+            arcDistance=64.*(stroke.r+stroke.g/255.);
+            emission=stroke.ba*stroke.ba*vec2(1.6,2.);
+        }
+    }
     vec3 radiance=vec3(0.);
     vec3 winds=uDrift;
     vec3 waves=.018*vec3(sin(uTime*.17),sin(uTime*.28),cos(uTime*.21)-1.);
@@ -220,6 +235,10 @@ void main() {
                 vec3 source=ambient*uFill+solar*brightness*(1.03-.32*back)+flash(world);
                 radiance+=w*source;
                 weightedDepth+=w*t;
+                if(arcDistance>t){
+                    transmission=T*(arcDistance>=t+ds ? 1.-opacity :
+                        exp(-rho*extinction*(arcDistance-t)));
+                }
                 T*=1.-opacity;
             }
             t+=ds;
@@ -227,7 +246,6 @@ void main() {
     }
     float range=min(18.,length(uEye));
     float meanDist=T<.997 ? weightedDepth/max(.003,1.-T) : range;
-    if(uDeckSteps>0)ocean(rd,solar,bg,mu,radiance,T,meanDist);
     vec3 color=radiance+T*bg;
     float haze=(.016+.026*back)*min(meanDist/8.,1.35);
     color=mix(color,uLight==0?vec3(.67,.47,.36):uHorizon,haze*(1.-T));
@@ -240,6 +258,12 @@ void main() {
         color+=sunColor*air*mix(.92,.56,T)*lit;
         color*=1.-air*(1.-lit)*mix(.18,.93,T);
     }
+    if(arcDistance>0.){
+        // Si la marcha terminó por opacidad antes del canal no queda núcleo.
+        if(t<arcDistance && T<.004)transmission=0.;
+        float visible=transmission*smoothstep(.003,.047,transmission);
+        color+=visible*uBolt.w*(emission.x*vec3(15.6,16.7,19.)+emission.y*1.95*uElectricTint);
+    }
     vec3 code=encode(max(vec3(0.),color*uExposure));
     // Reproyección del centro óptico y rechazo de desoclusiones.
     float depth=meanDist/22.;
@@ -251,6 +275,11 @@ void main() {
     float weight=uHistoryWeight*valid*(1.-smoothstep(.003,.04,reproj));
     vec3 delta=abs(hist.rgb-code);
     weight*=1.-.72*smoothstep(.134,.41,max(delta.x,max(delta.y,delta.z)));
+    if(uBolt.w>0.){
+        float change=max(delta.x,max(delta.y,delta.z));
+        weight*=1.-smoothstep(.009,.08,change);
+        if(arcDistance>0.)weight=0.;
+    }
     frag=vec4(mix(code,hist.rgb,weight),depth);
 }`;
 

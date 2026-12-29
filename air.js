@@ -1,3 +1,4 @@
+import {Electricity} from './lightning.js';
 // Una sola referencia espacial para el vuelo, la lente, las sombras y el sonido.
 export const clamp=(v,a=0,b=1)=>Math.min(b,Math.max(a,v));
 export const ramp=(a,b,x)=>{const f=clamp((x-a)/(b-a));return f*f*(3-2*f);};
@@ -14,7 +15,7 @@ export const lights=[
   ['Tormenta',-.42,.42,[.27,.355,.44],[.48,.74,1.06],[.145,.19,.22],[.023,.049,.069],[.045,.057,.088],.82]
 ];
 export const familyNames={original:'Cúmulo V1',humilis:'Cumulus humilis',mediocris:'Cumulus mediocris',congestus:'Cumulus congestus',cumulonimbus:'Cumulonimbus',stratocumulus:'Stratocumulus',altocumulus:'Altocumulus',stratus:'Stratus',cirrus:'Cirrus'};
-export const defaults=()=>({family:'original',number:782531,scene:'studio',light:0,rate:1,optics:true,flashes:false});
+export const defaults=()=>({family:'original',number:782531,scene:'studio',light:0,rate:1,optics:true,activity:0,reduced:false});
 
 // Mismo filtrado trilineal que WebGL. Las coordenadas son centros de texel.
 function trilerp(buf,x,y,z,channel,tile){
@@ -30,7 +31,9 @@ function trilerp(buf,x,y,z,channel,tile){
 
 export class Air {
   constructor(data,settings){
-    this.data=data;
+    this.electric=new Electricity();
+    this.weather=data.noise;
+    this.setField(data);
     this.settings=settings;
     this.bolt=new Float32Array(4);
     this.drift=new Float32Array(3);
@@ -38,17 +41,39 @@ export class Air {
     this.reset();
   }
   get storm(){return this.settings.scene==='storm'||this.settings.light===6}
-  get ocean(){return this.settings.scene==='ocean'}
+  setField(data){
+    this.data=data;
+    // Submuestreo del volumen estático para los límites y los candidatos
+    // de descarga. La humedad instantánea se comprueba al elegir el canal.
+    const [nx,ny,nz]=data.size, samples=new Uint32Array(Math.ceil(nx/4)*Math.ceil(ny/4)*Math.ceil(nz/4));
+    let loX=nx,loY=ny,loZ=nz,hiX=0,hiY=0,hiZ=0,n=0;
+    for(let z=2;z<nz;z+=4)for(let y=2;y<ny;y+=4)for(let x=2;x<nx;x+=4){
+      const k=x+nx*(y+ny*z);
+      if(data.field[2*k]<146)continue;
+      samples[n++]=x|(y<<8)|(z<<16);
+      loX=Math.min(loX,x);loY=Math.min(loY,y);loZ=Math.min(loZ,z);
+      hiX=Math.max(hiX,x);hiY=Math.max(hiY,y);hiZ=Math.max(hiZ,z);
+    }
+    this.sites=samples.subarray(0,n);
+    this.bounds=n?{x:(loX+hiX+1-nx)/64,z:(loZ+hiZ+1-nz)/64,
+      bottom:(loY+.5-ny*.5)/32,top:(hiY+.5-ny*.5)/32,
+      rx:(hiX-loX+4)/64,rz:(hiZ-loZ+4)/64}:
+      {x:0,z:0,bottom:-1,top:1,rx:2.2,rz:1.35};
+    this.electric.clear();
+    if(this.bolt)this.bolt.fill(0);
+    this.thunder=0;
+  }
   get ice(){return this.settings.family==='cirrus'}
   reset(){
-    this.time=this.age=this.strength=this.thunder=0;
+    this.time=this.age=this.thunder=0;
     this.drift.fill(0);this.bolt.fill(0);
     this.growth=this.settings.scene==='genesis'?.27:1;
-    this.next=4+Math.random()*4;this.flashAge=100;this.fading=0;
+    this.electric.clear();this.fading=0;
   }
   noise(x,y,z,c){return trilerp(this.data.noise,x*64-.5,y*64-.5,z*64-.5,c,true)}
+  windSample(x,y,z,c){return trilerp(this.weather,x*64-.5,y*64-.5,z*64-.5,c,true)}
   wind(x,y,z,t,out){
-    const k=this.storm?2.28:1, gust=this.noise(x*.128-t*.014,y*.121,z*.121,1)-.5;
+    const k=this.storm?2.28:1, gust=this.windSample(x*.128-t*.014,y*.121,z*.121,1)-.5;
     const ripple=sin(x*4.7+z*3.2+t*2.43)*cos(y*6.1-z*1.39-t*1.64);
     const thermal=exp(-.84*((x+.52+.29*sin(t*.27))**2+(z+.31)**2));
     const lift=sin(x*1.32+t*.19+sin(z*.78))*cos(z*1.54-.18*t);
@@ -68,24 +93,7 @@ export class Air {
     }else{this.growth=1;this.fading=0;}
     this.wind(.05,.21,.04,this.age,this.flow);
     for(let i=0;i<3;i++)this.drift[i]+=this.flow[i]*dt*speed*.31;
-    this.thunder=0;
-    if(this.storm){
-      this.flashAge+=dt;
-      if(this.time>this.next){
-        this.flashAge=0;this.next=this.time+10+Math.random()*16;
-        this.strength=.52+Math.random()*.79;
-        this.duration=.39+Math.random()*.34;
-        for(let i=0;i<90;i++){
-          const x=Math.random()*3.8-1.9,y=Math.random()*1.82-.82,z=Math.random()*1.8-.72;
-          if(this.local(x,y,z)>.3){
-            this.bolt[0]=x;this.bolt[1]=y;this.bolt[2]=z;break;
-          }
-        }
-        this.thunder=this.strength;
-      }
-      const f=this.flashAge/(this.duration||.5);
-      this.bolt[3]=+this.settings.flashes*this.strength*ramp(0,.102,f)*(1-ramp(.14,1,f))*(.76+.24*cos(f*13.));
-    }else {this.bolt[3]=0;this.next=this.time+4;}
+    this.electric.advance(this,dt);
   }
   // Consulta del volumen generado por el Worker, con el mismo umbral
   // de condensación. El detalle subvoxel más fino queda reservado a la GPU.
@@ -103,20 +111,7 @@ export class Air {
     d-=(1-this.growth)*(.796+.089*y+.077*sin(2.61*x+z+this.fading*4));
     return ramp(-.024,.112,d);
   }
-  // Homólogo de deckField() de shaders.js. Estrato y torres sin bordes entre regiones.
-  deck(x,y,z){
-    if(!this.ocean||y < -3.36||y>2.15)return 0;
-    x-=this.drift[0]*1.8;z-=this.drift[2]*1.8;
-    const r=this.noise(x*.027,.31,z*.027,0);
-    const n=this.noise(x*.084,.64+.012*y,z*.084,2);
-    const height=-1.58+(r-.5)*.94+.49*(n-.5)+2.14*ramp(.49,.94,.65*n+.35*r);
-    const a=this.noise(x*.131,y*.164,z*.131,3),b=this.noise(x*.397,y*.394,z*.397,3);
-    let d=Math.min(height-y,y+2.85)+(a-.5)*.83+(b-.5)*.42;
-    d+=.244*(this.noise(x*1.07,y*1.07,z*1.07,3)-.5)+.108*(this.noise(x*1.07,y*1.07,z*1.07,1)-.5);
-    d+=.12*(this.noise(z*2.76,x*2.76,y*2.76,3)+.32*this.noise(z*2.76,x*2.76,y*2.76,0)-.66);
-    return ramp(-.067,.157,d);
-  }
-  moisture(x,y,z){return Math.max(this.local(x,y,z),this.deck(x,y,z))}
+  moisture(x,y,z){return this.local(x,y,z)}
   sunlight(x,y,z,dir){
     let sum=0;
     for(let t=.025;t<5&&sum<5;t=t*1.39+.044){

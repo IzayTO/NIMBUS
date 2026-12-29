@@ -4,7 +4,7 @@ const NX = 224, NY = 144, NZ = 128, STEP = 1 / 32, SLICE = NX * NY;
 const N = 64, MASK = N - 1, NN = N * N;
 const saturate = x => Math.max(0, Math.min(1, x));
 const smooth = t => t * t * (3 - 2 * t);
-let seed = 782531;
+let seed = 782531, classic=true;
 function random() {
   seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5;
   return (seed >>> 0) * 2.3283064365386963e-10;
@@ -82,7 +82,24 @@ const lobes = [
 // El contorno se decide antes de erosionarlo. Las familias comparten
 // ruido periódico, pero tienen distribuciones de masa y alturas distintas.
 function formation(type) {
-  if(type==='original')return lobes;
+  if(type==='original'){
+    if(classic)return lobes;
+    // La misma anatomía de V1 admite semillas sin mover los pliegues por separado.
+    const side=random()<.5?-1:1, lean=(random()-.5)*.96;
+    const lift=.69+.45*random(), center=(random()-.5)*.4, swell=.9+.22*random();
+    const knots=lobes.map(([x,y,z,a,b,c])=>{
+      const height=saturate((y+1.1)/2.55);
+      const column=1+.22*Math.sin(x*1.65+lean*6);
+      return [side*(x+lean*height+center*(1-Math.abs(x)*.35)),(y+1.1)*lift-1.1,
+        z+.11*Math.sin(x*3+height*4),a*swell*(.88+.22*random()),b*lift*column,c*(.89+.22*random())];
+    });
+    for(let j=0;j<10;j++){
+      const [x,y,z,a,b,c]=knots[3+Math.floor(random()*27)];
+      const az=random()*6.283, k=.17+random()*.28;
+      knots.push([x+.73*a*Math.cos(az),y+b*random()*.81,z+.68*c*Math.sin(az),k,k*(.61+.66*random()),k]);
+    }
+    return knots;
+  }
   const list=[],r=(a,b)=>a+random()*(b-a);
   const add=(x,y,z,a,b,c)=>list.push([x,y,z,a,b,c]);
   if(type==='stratus'||type==='cirrus')return list;
@@ -206,6 +223,8 @@ function buildField(noise,type) {
   const erosion=({humilis:.76,altocumulus:.53,stratus:.49,cumulonimbus:.93})[type]||1;
   const floor=({humilis:-.49,mediocris:-.98,congestus:-1.48,cumulonimbus:-1.48})[type]??-1.7;
   const field = new Uint8Array(SLICE*NZ*2);
+  // Mantener el trazo de los cirros cuando una semilla erosiona demasiadas hebras.
+  const distribution=type==='cirrus'?new Uint32Array(256):null;
   for (let z=0,p=0;z<NZ;z++) for (let y=0;y<NY;y++) for (let x=0;x<NX;x++,p++) {
     if (sdf[p] < -.54) continue;
     const u=x*.46+17, v=y*.46, w=z*.46+5;
@@ -239,6 +258,15 @@ function buildField(noise,type) {
     const border = Math.min(x,NX-1-x,y,NY-1-y,z,NZ-1-z);
     d=Math.min(d,(border-3)*STEP);
     field[p*2] = 255*saturate(d+.55)+.5;
+    if(distribution)distribution[field[p*2]]++;
+  }
+  if(distribution){
+    let threshold=255,filled=0;
+    while(threshold>138&&filled<8000)filled+=distribution[threshold--];
+    const bias=Math.max(0,146-threshold);
+    if(bias)for(let i=0;i<field.length;i+=2){
+      if(field[i]>98)field[i]=Math.min(255,field[i]+bias);
+    }
   }
   self.postMessage({stage:'Calculando la luz ambiental…'});
   // Oclusión de la bóveda celeste a escala local y a escala de la torre.
@@ -263,7 +291,8 @@ function buildField(noise,type) {
 }
 
 self.onmessage = ({data:{family='original',number=782531}}) => {
-  seed=family==='original'?782531:((number|0)^0x46a5d1c3)||-1;
+  classic=family==='original'&&number===782531;
+  seed=classic?782531:((number|0)^0x46a5d1c3)||-1;
   self.postMessage({stage:'Generando ruido tridimensional…'});
   const noise = makeNoise();
   self.postMessage({stage:'Formando estructuras volumétricas…'});

@@ -1,8 +1,8 @@
-// Funciones GLSL para las condiciones ópticas y el segundo volumen extensible.
+// Funciones GLSL para las condiciones ópticas.
 export const atmosphere=`
 uniform vec3 uKey, uFill, uHorizon, uZenith, uLower, uDrift;
 uniform vec4 uBolt;
-uniform int uLight, uDeckSteps;
+uniform int uLight;
 uniform float uExposure;
 uniform bool uOptics, uIce, uStorm;
 
@@ -57,103 +57,4 @@ vec3 optics(vec3 rd, float mu, float T,float theta){
     }
     return c;
 }
-// Canales ramificados dentro del volumen. Distancia transversal al eje
-// quebrado del rayo a la altura de cada muestra.
-vec2 jag(float y){
-    float a=floor(y);
-    return mix(vec2(random2(vec2(a,4.)),random2(vec2(a,5.))),
-               vec2(random2(vec2(a+1.,4.)),random2(vec2(a+1.,5.))),fract(y))-.5;
-}
-vec3 flash(vec3 p){
-    if(uBolt.w<.0001)return vec3(0.);
-    vec3 v=p-uBolt.xyz;
-    float y=.47-v.y;
-    vec2 spine=v.xz+.25*jag(y*5.2+uBolt.x)+.077*jag(y*18.);
-    float k=length(spine);
-    float twig=length(spine-vec2(1.,-.32)*(y-.45)*.76);
-    float fork=length(spine+vec2(.58,.65)*(y-.66));
-    float d=min(k,min(max(.45-y,twig),max(.66-y,fork)));
-    float env=smoothstep(-.28,.16,y)*(1.-smoothstep(1.,1.6,y));
-    float energy=env*(1.81*exp(-d*6.)+5.2*exp(-d*38.))+.41*exp(-1.75*dot(v,v));
-    return vec3(.51,.669,1.)*energy*uBolt.w;
-}
-
-// Estrato continuo de dos escalas regionales. Solo el primer plano
-// necesita las octavas rápidas. No se instancian copias de la nube central.
-float deckField(vec3 p,float farLOD){
-    p.xz-=uDrift.xz*1.8;
-    float r=textureLod(uNoise,vec3(p.x*.027,.31,p.z*.027),0.).r;
-    float n=textureLod(uNoise,vec3(p.x*.084,.64+.012*p.y,p.z*.084),0.).b;
-    float top=-1.58+(r-.5)*.94+.49*(n-.5)+2.14*smoothstep(.49,.94,.65*n+.35*r);
-    float d=min(top-p.y,p.y+2.85);
-    if(d< -1.)return d;
-    float erosion=smoothstep(-1.,-.4,d);
-    d+=erosion*.83*(textureLod(uNoise,p*vec3(.131,.164,.131),0.).a-.5);
-    if(farLOD<1.){
-        d+=erosion*(1.-farLOD)*.42*(textureLod(uNoise,p*.397,0.).a-.5);
-        if(farLOD<.66){
-            vec4 grit=textureLod(uNoise,p*1.07,0.);
-            d+=erosion*(1.-smoothstep(.04,.66,farLOD))*(.244*(grit.a-.5)+.108*(grit.g-.5));
-        }
-    }
-    return d;
-}
-void ocean(vec3 rd,vec3 sun,vec3 bg,float mu,
-           inout vec3 rad,inout float T,inout float mid){
-    float invY=safeInv(rd).y;
-    float a=(-3.4-uEye.y)*invY,b=(2.22-uEye.y)*invY;
-    float start=max(0.,min(a,b)),end=min(78.,max(a,b));
-    if(start>=end)return;
-    vec3 result=vec3(0.);
-    float tr=1.,depth=0.,t=start;
-    bool placed=false;
-    float h=1./float(uDeckSteps);
-    float forward=.46+.75*pow(max(.0,mu),7.);
-    for(int j=0;j<64;j++){
-        if(j>=uDeckSteps||t>end||tr<.008)break;
-        float ds=min(end-t,(3.15+.97*t+2.11*t*sqrt(t))*h);
-        float l=t+ds*.5;
-        if(l>=mid&&!placed){
-            result+=tr*rad;
-            depth+=tr*(1.-T)*mid;
-            tr*=T;placed=true;
-            if(tr<.008)break;
-        }
-        vec3 p=uEye+rd*l;
-        float lod=smoothstep(1.7,18.,l);
-        float d=deckField(p,lod);
-        if(d<-.29 && t<4.){
-            t+=max(ds,(-d-.29)*.56*(1.-smoothstep(2.,4.,t)));
-            continue;
-        }
-        if(abs(d)<.32&&l<4.85&&uDeckSteps>24){
-            vec4 grit=textureLod(uNoise,p.zxy*2.76,0.);
-            d+=.12*(grit.a+.32*grit.r-.66)*(1.-smoothstep(2.,4.85,l));
-        }
-        float rho=smoothstep(-.067-.46*lod,.157+.69*lod,d);
-        if(rho>.001){
-            float shade=smoothstep(-.19-.47*lod,.28+.42*lod,deckField(p+uSun*(.19+.22*lod),lod));
-            float dim=1.;
-            if(l<10. && uDeckSteps>24){
-              float tip=smoothstep(-.082,.158,deckField(p+uSun*.086,lod));
-              shade=mix(shade,tip,.43*(1.-smoothstep(3.,10.,l)));
-              dim-=.76*smoothstep(-.16,.24,deckField(p+uSun*.78,.64))*(1.-smoothstep(7.,10.,l));
-              vec2 hbox=slab(p,safeInv(uSun));
-              if(hbox.x<hbox.y)dim*=.27+.73*exp(-.33*depthAt(p+uSun*hbox.x));
-            }
-            float bright=(.054+.946*pow(1.-shade,1.45))*dim;
-            vec3 c=uFill*vec3(.111,.113,.152)*(.49+.79*smoothstep(-2.9,-.9,p.y))
-                  +sun*(.026+forward*bright*1.66)*(.67+.29*rho);
-            c=mix(c,mix(bg,uHorizon,.61),1.-exp(-.066*l));
-            float opacity=(1.-exp(-rho*min(ds,1.4)*9.6))*(1.-smoothstep(42.,78.,l));
-            result+=tr*opacity*c;depth+=tr*opacity*min(l,21.);
-            tr*=1.-opacity;
-        }
-        t+=max(.0001,ds);
-    }
-    if(!placed){result+=tr*rad;depth+=tr*(1.-T)*mid;tr*=T;}
-    rad=result; T=tr;
-    if(tr<.997)mid=depth/(1.-tr);
-}
 `;
-

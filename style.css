@@ -153,9 +153,9 @@ nav button{padding-inline:14px;gap:7px}
 .sheetTitle h1{font-weight:610;font-size:19px;letter-spacing:-.02em;margin:0}
 .sheetTitle span,#sceneTitle{color:var(--warm);font-size:10px;letter-spacing:.19em;font-weight:560}
 #close{margin-left:auto;margin-right:-10px}
-.scenarios{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-bottom:10px}
+.scenarios{display:grid;grid-template-columns:.88fr 1.25fr 1fr;gap:6px;margin-bottom:10px}
 .scenarios button,.actions button{background:#ffffff0c;font-size:13px;border:1px solid #ffffff0d;border-radius:14px}
-.scenarios button{justify-content:start;padding-inline:13px;gap:9px}
+.scenarios button{justify-content:center;padding:6px 1px;gap:3px;flex-direction:column;font-size:12px;min-height:58px}
 .scenarios svg{width:18px;height:18px;color:#dcd2ca}
 .scenarios button[aria-pressed=true]{background:#ffcc8420;color:#ffe1b2;border-color:#ffda994d}
 .scenarios button[aria-pressed=true] svg{color:inherit}
@@ -174,7 +174,7 @@ nav button{padding-inline:14px;gap:7px}
 .row input[type=checkbox]:checked{background:var(--warm)}
 .row input[type=checkbox]:checked::before{transform:translateX(16px);background:#25202a}
 .row input[type=range]{width:43%;height:36px;touch-action:pan-y}
-#diceButton{color:var(--warm);margin-right:-3px}
+#diceButton{color:var(--warm)}
 .sound{border:0}
 .actions{gap:9px;margin-top:10px}
 .actions button{flex:1}
@@ -202,7 +202,7 @@ nav button{padding-inline:14px;gap:7px}
   nav button{padding-inline:7px;gap:4px;font-size:12px}
   nav svg{width:17px;height:17px}
   #studio{--pad:14px}
-  .scenarios button{padding-inline:8px;gap:6px}
+  .scenarios button{font-size:11px}
 }
 @media(orientation:landscape) and (max-height:550px){
   #studio{bottom:var(--bottom);max-height:calc(100% - var(--top) - var(--bottom))}
@@ -220,3 +220,35 @@ nav button{padding-inline:14px;gap:7px}
   .brand{visibility:hidden}nav{left:30%}
 }
 @media(prefers-reduced-motion:reduce){.progress::after{width:100%}}
+
+/* El input nativo conserva los once pasos, el teclado y VoiceOver.
+   La perilla visual recorre exactamente la misma distancia útil. */
+.electric{padding-top:14px;border-bottom:1px solid #ffffff14}
+.activityTitle{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.activityTitle output{color:var(--warm);font-variant-numeric:tabular-nums;font-size:13px}
+#magnet{--tick:0;position:relative;height:45px}
+.ticks,#activity{display:block;position:absolute;inset:0;margin:auto}
+#activity{appearance:none;-webkit-appearance:none;background:transparent;opacity:0;width:100%;height:100%;margin:0;touch-action:none;cursor:pointer}
+#activity::-webkit-slider-thumb{appearance:none;-webkit-appearance:none;width:22px;height:30px}
+#activity::-moz-range-thumb{width:22px;height:30px;border:0}
+#magnet:focus-within{outline:1px solid #ffd79c80;border-radius:12px}
+.ticks{inset-inline:11px;height:3px;background:#ffffff30;border-radius:10px;pointer-events:none}
+.ticks::before{content:"";position:absolute;inset:0 auto 0 0;width:calc(var(--tick) * 10%);background:var(--warm);border-radius:10px;transition:width .1s ease-out}
+.ticks::after{content:"";position:absolute;inset:-3px 0;opacity:.68;background:linear-gradient(90deg,#faf2e9 0 1px,transparent 1px calc(100% - 1px),#faf2e9 calc(100% - 1px)) 0 0 /10% 100%}
+.ticks span{position:absolute;z-index:1;left:calc(var(--tick) * 10%);top:50%;transform:translate(-50%,-50%);background:#ffedcf;border:2px solid #fffcf6;border-radius:100%;width:19px;height:19px;box-shadow:0 2px 6px #0006;transition:left 105ms cubic-bezier(.16,.91,.38,1.12),transform .11s}
+#magnet:active .ticks span{transform:translate(-50%,-50%) scale(1.16)}
+@media(orientation:portrait) and (max-width:374px){.tools button{min-width:40px;width:40px}}
+@media(orientation:portrait) and (max-width:335px){.brand span{display:none}}
+@media(orientation:landscape) and (max-width:905px){
+  nav{left:44%}
+  .brand span{display:none}
+}
+@media(orientation:landscape) and (max-width:762px){
+  nav{left:40%}
+  nav button{padding-inline:4px;gap:5px}
+}
+@media(orientation:landscape) and (max-width:646px){
+  nav{left:37%}
+  nav button{padding-inline:0;gap:0}
+}
+@media(orientation:landscape) and (max-width:470px){nav{left:27%}}

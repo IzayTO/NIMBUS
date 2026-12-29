@@ -2,7 +2,8 @@ import {createRenderer,loadVolume,profiles} from './renderer.js';
 import {Camera,gestures} from './camera.js';
 
 import {Air,defaults,familyNames,lights} from './air.js';
-import {Glider,Lens} from './flight.js';
+import {Glider} from './flight.js';
+import {Lens} from './water.js';
 import {Soundscape} from './audio.js';
 import {environmentMenu,titles} from './settings.js';
 
@@ -12,7 +13,8 @@ const modeButtons=[...document.querySelectorAll('[data-mode]')];
 const profileButtons=[...document.querySelectorAll('[data-profile]')];
 const camera=new Camera(), plane=new Glider(), lens=new Lens(), sound=new Soundscape();
 let settings=defaults(), air, busy=false, lite=false;
-let dismissTimer=0;
+let dismissTimer=0, lastPulse=-Infinity;
+settings.reduced=!!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 let gl, renderer, data, lost=false, playing=true, quality=1, request=0;
 let last=0, idleFrames=0, toastTimer;
 let aspect=1, width=1, height=1, resizeNeeded=true;
@@ -67,12 +69,13 @@ function fit(){
   renderer.resize(width,height);
   $('resolution').textContent=width+' × '+height;
   resizeNeeded=false;
+  if(plane.active)lens.pack(aspect);
   diagnostic();
 }
 function diagnostic(){
   const pct=Math.round(Math.sqrt(width*height/(canvas.width*canvas.height))*100);
   $('adaptive').textContent=(lite?'Efectos reducidos':'Completa')+' · '+pct+'%';
-  $('volumes').textContent=air?.ocean?'2 · océano + nube':'1';
+  $('volumes').textContent='1';
   $('waterRow').hidden=!plane.active;
   $('water').textContent=lens.count+' · '+(lens.cover*100).toFixed(1)+'%';
 }
@@ -86,7 +89,7 @@ function adapt(now,ms){
   $('fps').textContent=fps.toFixed(1)+' FPS';
   $('ms').textContent=(elapsed/frames).toFixed(1)+' ms';
   frames=elapsed=0;
-  if(!playing || now<cooldown || camera.sunMoving || !$('studio').hidden)return;
+  if(!playing || now<cooldown || now-lastPulse<540 || camera.sunMoving || !$('studio').hidden)return;
   slow=fps<cfg.target*.86 ? slow+1 : 0;
   fast=fps>Math.min(57,cfg.target*1.29) ? fast+1 : 0;
   // Umbral y persistencia asimétricos. Una subida cuesta más que una bajada.
@@ -124,6 +127,7 @@ function frame(now){
     const dt=Math.min(.075,delta/1000);
     const running=playing&&(!plane.active||$('studio').hidden);
     if(running)air.advance(dt);
+    if(air.bolt[3]>.002)lastPulse=now;
     camera.update(dt,aspect,running);
     if(plane.active){
       plane.update(dt,aspect,camera,air,running);
@@ -160,7 +164,15 @@ function frame(now){
   }catch(e){if(!lost && !gl.isContextLost())fail(e);}
 }
 
-const toggleEnvironment=environmentMenu(sound,()=>settings,applySettings,()=>{showPanels();wake()},message);
+function adjustElectric(activity,reduced){
+  if(!ready||busy||lost)return;
+  if(!activity)sound.stopThunder();
+  settings.activity=activity;
+  settings.reduced=reduced;
+  air.electric.tune(air);
+  wake();
+}
+const toggleEnvironment=environmentMenu(sound,()=>settings,applySettings,()=>{showPanels();wake()},message,adjustElectric);
 function showPanels(menu=false,studio=false){
   const wasOpen=!$('studio').hidden;
   toggleEnvironment(studio);
@@ -261,7 +273,7 @@ function status(text){if(!lost)$('status').textContent=text;}
 async function applySettings(next,home=false){
   if(busy||lost||!ready)return;
   const generate=settings.number!==next.number||settings.family!==next.family;
-  const restart=generate||settings.scene!==next.scene||home;
+  const restart=settings.family!==next.family||settings.scene!==next.scene||home;
   const previousLight=settings.light;
   const mode=home?'orbit':camera.mode;
   const wasExternal=plane.active&&plane.targetView;
@@ -270,6 +282,7 @@ async function applySettings(next,home=false){
   try{
     if(generate){
       busy=true;
+      $('diceButton').disabled=true;
       clearTimeout(dismissTimer);
       loader.hidden=false;
       loader.classList.add('preparing');loader.classList.remove('ready');
@@ -277,7 +290,7 @@ async function applySettings(next,home=false){
       status('Preparando el campo de densidad…');
       const nextData=await loadVolume(next,status);
       status('Actualizando el volumen…');
-      if(!lost)renderer.replace(nextData);
+      if(!lost&&renderer)renderer.replace(nextData);
       data=nextData;
     }
     settings=next;
@@ -291,8 +304,9 @@ async function applySettings(next,home=false){
       setPlaying(true);
     }else{
       air.settings=settings;
+      if(generate)air.setField(data);
+      air.electric.tune(air);
       if(previousLight!==settings.light){transition();setLight(false);}
-      if(!settings.flashes||!air.storm){air.bolt[3]=air.thunder=0;air.flashAge=100;}
     }
     renderer?.reset();resetTimings();diagnostic();
   }catch(error){
@@ -300,10 +314,18 @@ async function applySettings(next,home=false){
     if(!lost)message('No se pudo preparar la nube. Se conserva la escena anterior.');
   }finally{
     busy=false;
+    $('diceButton').disabled=false;
     if(!lost&&!renderer)initialize();
     wake();
   }
 }
+// Un toque trabaja siempre sobre la configuración activa. No aplica
+// borradores del panel ni relanza el avión al cambiar únicamente la semilla.
+$('diceButton').onclick=()=>{
+  if(!ready||busy||lost)return;
+  const number=(settings.number+1+Math.floor(Math.random()*4294967295))>>>0;
+  return applySettings({...settings,number});
+};
 $('scene').onclick=()=>{
   if(!ready||busy)return;
   const opening=$('studio').hidden;

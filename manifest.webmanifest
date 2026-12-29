@@ -2,7 +2,7 @@
   "id": "./",
   "name": "NIMBUS LAB · AERIS",
   "short_name": "Nimbus",
-  "description": "Exploración de nubes volumétricas y vuelo en avión de papel.",
+  "description": "Nubes volumétricas, descargas eléctricas y vuelo en avión de papel.",
   "lang": "es-MX",
   "start_url": "./",
   "scope": "./",

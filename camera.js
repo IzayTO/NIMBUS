@@ -120,7 +120,11 @@ export function gestures(canvas,camera,{tap,begin,wake,stick}){
     p.x=e.clientX; p.y=e.clientY;
     const w=canvas.clientWidth,h=canvas.clientHeight;
     if(camera.mode==='paper'){
-      const range=Math.max(50,Math.min(w,h)*.204);
+      const range=Math.max(43,Math.min(100,Math.min(w,h)*.148));
+      // El ancla sigue al dedo al saturarse el mando. Se puede invertir
+      // el giro sin recorrer de vuelta todo el ancho de la pantalla.
+      startX=clamp(startX,p.x-range,p.x+range);
+      startY=clamp(startY,p.y-range,p.y+range);
       stick(clamp((p.x-startX)/range,-1,1),clamp((startY-p.y)/range,-1,1));
     }else if(oldGap){
       // Diferencial del centroide. El otro contacto se conserva como ancla.

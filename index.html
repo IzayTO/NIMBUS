@@ -7,7 +7,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="description" content="Explora nubes volumétricas y atraviesa el cielo en un avión de papel.">
-  <title>NIMBUS LAB · AERIS</title>
+  <title>NIMBUS LAB · AERIS — Storm Refinement</title>
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="apple-touch-icon" href="./icon-192.png">
   <link rel="icon" type="image/png" href="./icon-192.png">
@@ -30,7 +30,6 @@
       <symbol id="eye" viewBox="0 0 24 24"><path d="M1 12Q12 -3 23 12Q12 27 1 12Z"/><circle cx="12" cy="12" r="3.6"/></symbol>
       <symbol id="cross" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
       <symbol id="dice" viewBox="0 0 24 24"><g transform="rotate(-13 12 12)"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="M8 8h.1m4 4h.1m4 4h.1" stroke-width="3"/></g></symbol>
-      <symbol id="sea" viewBox="0 0 24 24"><path d="M2 8Q5 5 9 8T16 8T22 8M2 13Q5 10 9 13T16 13T22 13M2 18Q5 15 9 18T16 18T22 18"/></symbol>
       <symbol id="bolt" viewBox="0 0 24 24"><path d="M14 2 5 13h6l-1 9 9-12h-6z"/></symbol>
       <symbol id="gen" viewBox="0 0 24 24"><path d="M12 2Q12 12 2 12Q12 12 12 22Q12 12 22 12Q12 12 12 2ZM4 3V7M2 5H6"/></symbol>
       <symbol id="paper" viewBox="0 0 24 24">
@@ -54,6 +53,7 @@
       <header>
         <div class="brand"><svg aria-hidden="true"><use href="#mark"/></svg><span>NIMBUS <b>LAB</b></span></div>
         <div class="tools glass" role="group" aria-label="Escena">
+          <button id="diceButton" aria-label="Semilla aleatoria" title="Semilla aleatoria"><svg><use href="#dice"/></svg></button>
           <button id="toggle" aria-label="Pausar" title="Pausar"><svg><use href="#pause"/></svg></button>
           <button id="home" aria-label="Restablecer escena" title="Restablecer escena"><svg><use href="#reset"/></svg></button>
           <button id="clean" aria-label="Ocultar controles" title="Ocultar controles"><svg><use href="#hide"/></svg></button>
@@ -98,15 +98,23 @@
         <div class="sheetTitle"><h1>Atmósfera</h1><span>AERIS</span><button id="close" aria-label="Cerrar"><svg><use href="#cross"/></svg></button></div>
         <div class="scenarios" role="group" aria-label="Escenario">
           <button data-scene="studio"><svg><use href="#mark"/></svg>Nube</button>
-          <button data-scene="ocean"><svg><use href="#sea"/></svg>Cloud Ocean</button>
           <button data-scene="storm"><svg><use href="#bolt"/></svg>Thunderhead</button>
           <button data-scene="genesis"><svg><use href="#gen"/></svg>Genesis</button>
         </div>
         <label class="row">Formación<select id="family"></select></label>
-        <div class="row"><label for="seed">Semilla</label><input type="text" inputmode="numeric" maxlength="10" id="seed" autocomplete="off"><button id="diceButton" aria-label="Semilla aleatoria" title="Semilla aleatoria"><svg><use href="#dice"/></svg></button></div>
+        <div class="row"><label for="seed">Semilla</label><input type="text" inputmode="numeric" maxlength="10" id="seed" autocomplete="off"></div>
         <label class="row">Luz<select id="light"></select></label>
         <label class="row" id="speedRow" hidden>Evolución<select id="rate"><option value="0.25">0.25 ×</option><option value="0.5">0.5 ×</option><option value="1">1 ×</option><option value="2">2 ×</option><option value="4">4 ×</option></select></label>
-        <label class="row" id="flashRow" hidden>Relámpagos<input type="checkbox" id="flashes"></label>
+        <div class="electric">
+          <div class="activityTitle"><label for="activity">Relámpagos</label>
+            <output id="level" for="activity">0 · Apagado</output>
+          </div>
+          <div id="magnet">
+            <div class="ticks" aria-hidden="true"><span></span></div>
+            <input type="range" min="0" max="10" step="1" value="0" id="activity">
+          </div>
+        </div>
+        <label class="row">Reducir destellos<input type="checkbox" id="reduced"></label>
         <label class="row">Óptica atmosférica<input type="checkbox" id="optics" checked></label>
         <div class="row sound"><label for="sound">Sonido</label><input type="range" id="volume" min="0" max="100" value="42" aria-label="Volumen"><input type="checkbox" id="sound"></div>
         <div class="actions"><button id="v1">Original V1</button><button id="apply">Explorar</button></div>

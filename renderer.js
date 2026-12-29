@@ -1,6 +1,9 @@
-import {paperVS,paperFS,paperVertices,lensVS,lensFS} from './paper.js';
+import {lensVS,lensFS,DROP_LIMIT} from './water.js';
+import {MAX_SEGMENTS} from './lightning.js';
+import {arcVertex,arcFragment} from './discharge.js';
+import {paperVS,paperFS,paperVertices} from './paper.js';
 import {lights,ramp} from './air.js';
-import {vertex, light, volume, glow, finish} from './shaders.js';
+import {vertex, light, volume, glow, finish, charge} from './shaders.js';
 
 export const profiles = [
   {name:'Performance', step:.069, steps:84, air:10, light:18, pixels:153600, min:88000, max:330000, target:60},
@@ -78,6 +81,48 @@ function surface(gl,width,height,mask=false) {
   return {width,height,buffer,tex,dispose(){gl.deleteFramebuffer(buffer);gl.deleteTexture(tex.id);}};
 }
 
+// Las dos pasadas instanciadas comparten el formato de atributos. Un
+// índice por vértice mantiene válido el divisor cero también en WebGL.
+function batch(gl,capacity,vertices){
+  const vao=gl.createVertexArray(), stream=gl.createBuffer(), ids=gl.createBuffer();
+  gl.bindVertexArray(vao);
+  gl.bindBuffer(gl.ARRAY_BUFFER,ids);
+  gl.bufferData(gl.ARRAY_BUFFER,Float32Array.from({length:vertices},(_,i)=>i),gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(3);gl.vertexAttribPointer(3,1,gl.FLOAT,false,4,0);
+  gl.bindBuffer(gl.ARRAY_BUFFER,stream);
+  gl.bufferData(gl.ARRAY_BUFFER,capacity*48,gl.DYNAMIC_DRAW);
+  for(let i=0;i<3;i++){
+    gl.enableVertexAttribArray(i);
+    gl.vertexAttribPointer(i,4,gl.FLOAT,false,48,16*i);
+    gl.vertexAttribDivisor(i,1);
+  }
+  gl.bindVertexArray(null);gl.bindBuffer(gl.ARRAY_BUFFER,null);
+  return {
+    draw(src,n,dirty=true){
+      if(!n)return;
+      gl.bindVertexArray(vao);
+      if(dirty){
+        gl.bindBuffer(gl.ARRAY_BUFFER,stream);
+        gl.bufferSubData(gl.ARRAY_BUFFER,0,src,0,n*12);
+        gl.bindBuffer(gl.ARRAY_BUFFER,null);
+      }
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP,0,vertices,n);
+      gl.bindVertexArray(null);
+    },
+    dispose(){gl.deleteVertexArray(vao);gl.deleteBuffer(stream);gl.deleteBuffer(ids)}
+  };
+}
+function attachDepth(gl,target){
+  gl.bindFramebuffer(gl.FRAMEBUFFER,target.buffer);
+  const depth=gl.createRenderbuffer();
+  gl.bindRenderbuffer(gl.RENDERBUFFER,depth);
+  gl.renderbufferStorage(gl.RENDERBUFFER,gl.DEPTH_COMPONENT16,target.width,target.height);
+  gl.framebufferRenderbuffer(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.RENDERBUFFER,depth);
+  if(gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE)throw Error('No se pudo reservar profundidad');
+  gl.bindRenderbuffer(gl.RENDERBUFFER,null);
+  return depth;
+}
+
 export function createRenderer(gl,data) {
   gl.disable(gl.DEPTH_TEST);
   gl.disable(gl.BLEND);
@@ -87,6 +132,9 @@ export function createRenderer(gl,data) {
   const detail = fieldTexture(gl,data.noise,[data.tile,data.tile,data.tile],true);
   const shadow=compile(gl,light), scene=compile(gl,volume), filter=compile(gl,glow), post=compile(gl,finish);
   const paper=compile(gl,paperFS,paperVS),lensPass=compile(gl,lensFS,lensVS);
+  const arc=compile(gl,arcFragment,arcVertex), field=compile(gl,charge);
+  const channels=batch(gl,MAX_SEGMENTS,14), drops=batch(gl,DROP_LIMIT,4);
+  const tint=new Float32Array(3), arcDir=new Float32Array(4),up=new Float32Array(3);
   const key=new Float32Array(3),paperLighting=new Float32Array(4),lensDir=new Float32Array(3);
   let layer=null,depthBuffer=null;
   function discardLayer(){
@@ -98,12 +146,7 @@ export function createRenderer(gl,data) {
     if(layer?.width===w&&layer.height===h)return;
     discardLayer();
     layer=surface(gl,w,h);
-    depthBuffer=gl.createRenderbuffer();
-    gl.bindRenderbuffer(gl.RENDERBUFFER,depthBuffer);
-    gl.renderbufferStorage(gl.RENDERBUFFER,gl.DEPTH_COMPONENT16,w,h);
-    gl.framebufferRenderbuffer(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.RENDERBUFFER,depthBuffer);
-    if(gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE)throw Error('No se pudo componer la vista de vuelo');
-    gl.bindRenderbuffer(gl.RENDERBUFFER,null);
+    depthBuffer=attachDepth(gl,layer);
   }
   const atlases = [[96,60,8,6],[168,108,12,7]];
   const maps = atlases.map(([w,h,n,m])=>surface(gl,w*n,h*m,true));
@@ -128,6 +171,59 @@ export function createRenderer(gl,data) {
     filter.tex('uScene',0,input.tex);
     filter.v2('uDelta',1/input.width,1/input.height);
     draw();
+  }
+  const grids=[[64,40,8,4],[84,54,8,6],[112,72,10,6]];
+  let illumination=null, strokes=null, arcDepth=null, lastDischarge=null, lastSerial=-1;
+  let lastGrid=-1, sent=0, flashing=false;
+  function releaseElectric(){
+    if(strokes){gl.deleteRenderbuffer(arcDepth);strokes.dispose();}
+    illumination?.dispose();
+    strokes=illumination=arcDepth=lastDischarge=null;
+    lastGrid=lastSerial=-1;sent=0;
+  }
+  function discharge(camera,air,w,h,quality,lite){
+    const e=air.electric, live=air.bolt[3]>0.;
+    const mode=lite?0:quality;
+    const layout=grids[mode];
+    if(flashing&&!live)history=0;
+    flashing=live;
+    if(!live){
+      if(!air.settings.activity&&illumination)releaseElectric();
+      return;
+    }
+    const fresh=e!==lastDischarge||e.serial!==lastSerial;
+    if(fresh)sent=0;
+    if(fresh||lastGrid!==mode){
+      const [x,y,a,b]=layout;
+      if(!illumination||lastGrid!==mode){
+        illumination?.dispose();illumination=surface(gl,x*a,y*b);
+      }
+      start(field,illumination);
+      field.tex('uField',0,grid);
+      field.v4('uGrid',layout);
+      field.v2('uLife',air.growth,air.fading);
+      field.v4('uSources[0]',e.sources);
+      field.i('uTaps',mode===0?2:mode===1?3:5);
+      draw();
+      lastDischarge=e;lastSerial=e.serial;lastGrid=mode;
+    }
+    tint[0]=.40+.19*e.hue;tint[1]=.69-.13*e.hue;tint[2]=1.;
+    if(!e.count)return;
+    if(!strokes||strokes.width!==w||strokes.height!==h){
+      if(strokes){gl.deleteRenderbuffer(arcDepth);strokes.dispose();}
+      strokes=surface(gl,w,h);
+      arcDepth=attachDepth(gl,strokes);
+    }
+    start(arc,strokes);
+    gl.enable(gl.DEPTH_TEST);gl.depthFunc(gl.GREATER);gl.clearDepth(0);
+    gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+    arc.v3('uEye',camera.eye);arc.m3('uCamera',camera.basis);
+    arc.v2('uFov',...camera.fov);arc.v2('uSize',w,h);
+    arc.v4('uStage',e.stage);
+    const count=Math.min(e.count,mode===0?148:mode===1?282:MAX_SEGMENTS);
+    channels.draw(e.vertices,count,sent<count);
+    sent=Math.max(sent,count);
+    gl.clearDepth(1);gl.depthFunc(gl.LESS);gl.disable(gl.DEPTH_TEST);
   }
   function aircraft(camera,air,p,lens,light){
     const w=layer.width,h=layer.height;
@@ -160,14 +256,28 @@ export function createRenderer(gl,data) {
     const m=camera.basis, l=camera.sun;
     for(let i=0;i<3;i++)lensDir[i]=l[0]*m[3*i]+l[1]*m[3*i+1]+l[2]*m[3*i+2];
     lensPass.tex('uImage',0,layer.tex);
-    lensPass.v4('uDrops[0]',lens.buffer);
+    up[0]=m[1];up[1]=m[4];up[2]=m[7];
+    lensPass.v3('uSkyUp',up);
+    arcDir.fill(0);
+    if(b[3]>0){
+      const ax=b[0]-camera.eye[0],ay=b[1]-camera.eye[1],az=b[2]-camera.eye[2];
+      const d=Math.max(.001,Math.hypot(ax,ay,az));
+      for(let i=0;i<3;i++)arcDir[i]=(ax*m[3*i]+ay*m[3*i+1]+az*m[3*i+2])/d;
+      let fog=0;
+      for(let j=1;j<=12;j++){
+        const s=(j-.5)/12;
+        fog+=air.local(camera.eye[0]+ax*s,camera.eye[1]+ay*s,camera.eye[2]+az*s);
+      }
+      arcDir[3]=b[3]*Math.exp(-fog*d*.14)/(1+.052*d*d);
+    }
+    lensPass.v4('uLensArc',arcDir);
     lensPass.v2('uSize',w,h);lensPass.v2('uPixel',Math.min(1,h/w),Math.min(1,w/h));
     lensPass.v2('uFov',camera.fov[0],camera.fov[1]);
     lensPass.v3('uLensSun',lensDir);lensPass.f('uSunlight',p.sun);
     lensPass.v3('uTint',key);
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
-    gl.drawArraysInstanced(gl.TRIANGLE_STRIP,0,4,lens.count);
+    drops.draw(lens.buffer,lens.count);
     gl.disable(gl.BLEND);
   }
   let prevGrowth=-1, prevFade=-1;
@@ -195,6 +305,7 @@ export function createRenderer(gl,data) {
       oldMap=map; oldQuality=quality;
     }
     const src=buffers[read], dst=buffers[1-read], {width:w,height:h}=dst;
+    discharge(camera,air,w,h,quality,lite);
     start(scene,dst);
     scene.tex('uField',0,grid);
     scene.tex('uNoise',1,detail);
@@ -207,11 +318,17 @@ export function createRenderer(gl,data) {
     scene.v3('uHorizon',lighting[5]);scene.v3('uZenith',lighting[6]);scene.v3('uLower',lighting[7]);
     scene.f('uExposure',lighting[8]);
     scene.v4('uBolt',air.bolt);scene.v3('uDrift',air.drift);
-    scene.i('uDeckSteps',air.ocean?(lite?20:quality===0?24:quality===1?39:60):0);
+    const channel=flashing&&air.electric.count>0;
+    scene.i('uChannel',channel?1:0);
+    scene.tex('uDischarge',4,channel?strokes.tex:buffers[2].tex);
+    scene.tex('uRadiance',5,flashing?illumination.tex:maps[0].tex);
+    scene.v4('uGrid',grids[lite?0:quality]);
+    scene.v3('uPulse',air.electric.pulse);
+    scene.v3('uElectricTint',tint);
     scene.i('uOptics',env.optics?1:0);scene.i('uIce',air.ice?1:0);scene.i('uStorm',air.storm?1:0);
     scene.f('uTime',time); scene.f('uFrame',frame);
     scene.f('uStep',config.step);
-    scene.f('uHistoryWeight',Math.min(history/(history+1),air.bolt[3]>.02 ? .12 : changingSun ? .27 : (move ? .56 : .871)));
+    scene.f('uHistoryWeight',Math.min(history/(history+1),changingSun ? .27 : (move ? .56 : .871)));
     scene.i('uMaxSteps',config.steps);
     scene.i('uAirSteps',lite?Math.ceil(config.air*.6):config.air);
     scene.i('uQuality',quality);
@@ -242,12 +359,12 @@ export function createRenderer(gl,data) {
     gl.texSubImage3D(grid.target,0,0,0,0,...next.size,gl.RG,gl.UNSIGNED_BYTE,next.field);
     gl.bindTexture(detail.target,detail.id);
     gl.texSubImage3D(detail.target,0,0,0,0,next.tile,next.tile,next.tile,gl.RGBA,gl.UNSIGNED_BYTE,next.noise);
-    history=frame=0; oldMap=-1;
+    history=frame=0; oldMap=-1;lastSerial=-1;
   }
   return {resize,render,replace,reset(){history=frame=0;},dispose(){
-    discardLayer();
+    releaseElectric();channels.dispose();drops.dispose();discardLayer();
     for(const b of [...buffers,...maps]) b.dispose();
     for(const t of [grid,detail]) gl.deleteTexture(t.id);
-    for(const s of [shadow,scene,filter,post,paper,lensPass]) gl.deleteProgram(s.program);
+    for(const s of [shadow,scene,filter,post,paper,lensPass,arc,field]) gl.deleteProgram(s.program);
   }};
 }

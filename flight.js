@@ -32,13 +32,16 @@ export class Glider {
       score-=.19*abs(i+2)+.12*abs(j-2);
       if(score>best){best=score;s.x=i*.16;s.y=j*.12;}
     }
-    s.z=air.ocean?5.7:3.77;
-    s.y+=air.ocean?.83:.10;
-    if(air.settings.family==='original'){s.x=-.74;s.y=air.ocean?1.46:.43;}
-    // Compensar la deriva media durante la aproximación sobre el océano.
-    if(air.ocean){s.x-=.54;s.pitch=-.106;}
+    Object.assign(this.zone={},air.bounds);
+    const zone=this.zone;
+    s.z=zone.z+zone.rz+1.96;
+    s.x-=.17;s.y+=.066;
+    if(air.settings.family==='original'&&air.settings.number===782531){
+      s.x=-.74;s.y=.43;s.z=3.77;
+    }
+    this.turnBack=0;
     Object.assign(this.previous,s);Object.assign(this.pose,s);
-    this.recovering=false;this.v=.47;this.path=air.ocean?-.176:-.054;this.rollVelocity=this.pitchVelocity=0;
+    this.recovering=false;this.v=.47;this.path=-.054;this.rollVelocity=this.pitchVelocity=0;
     this.turn=this.pull=this.leftRate=this.rightRate=0;
     this.acc=this.follow=this.targetView=this.clock=0;
     this.camPitch=this.camBank=this.trailYaw=0;
@@ -55,56 +58,80 @@ export class Glider {
     const right=+(keys.has('d')||keys.has('arrowright'))-+(keys.has('a')||keys.has('arrowleft'));
     const up=+(keys.has('w')||keys.has('arrowup'))-+(keys.has('s')||keys.has('arrowdown'));
     let inputX=clamp(right+this.stickX,-1,1),inputY=clamp(up+this.stickY,-1,1);
-    const dist=hypot(s.x,s.z);
-    if(!air.ocean && abs(inputX)<.025 && dist>3.8){
-      const error=wrap(atan2(-s.x,s.z)-s.yaw);
-      inputX=clamp(error*1.35,-.84,.84)*ramp(3.8,5.8,dist);
+    // La elipse sigue la envolvente de la nube. Un cambio de semilla
+    // desplaza sus límites durante el vuelo, no la posición del piloto.
+    const zone=this.zone, limits=air.bounds;
+    for(const k in zone)zone[k]=damp(zone[k],limits[k],1.58,H);
+    const rx=zone.rx+1.84, rz=zone.rz+2.63;
+    const dx=s.x-zone.x,dz=s.z-zone.z;
+    const radius=hypot(dx/rx,dz/rz);
+    const danger=ramp(.71,.98,radius);
+    const heading=wrap(atan2(-dx,dz)-s.yaw);
+    const outward=ramp(1.29,2.46,abs(heading));
+    if(radius<.67||abs(heading)<2.09)this.turnBack=0;
+    else if(!this.turnBack&&abs(heading)>2.48){
+      this.turnBack=abs(inputX)>.12?Math.sign(inputX):(heading<0?-1:1);
     }
-    this.turn=damp(this.turn,inputX,5,H);
-    this.pull=damp(this.pull,inputY,4.6,H);
+    const side=this.turnBack||Math.sign(heading);
+    const avoid=danger*outward*(1-.83*inputX*inputX);
+    // En los virajes mantenidos se sigue admitiendo corrección manual.
+    // Al alejarse, la asistencia tiene autoridad suficiente para volver.
+    inputX=clamp(inputX*(1-.88*avoid)+side*avoid,-1,1);
+    const lower=zone.bottom-1.06, upper=zone.top+1.19;
+    const upAssist=ramp(lower+.82,lower,s.y);
+    const downAssist=ramp(upper-.82,upper,s.y);
+    inputY=inputY*(1-Math.max(upAssist,downAssist))+.64*(upAssist-downAssist);
+    this.turn=damp(this.turn,inputX,11.7,H);
+    this.pull=damp(this.pull,inputY,10.2,H);
     const w=air.wind(s.x,s.y,s.z,air.time-this.acc+H,this.wind);
     const gust=w[1]-.018;
-    const bankTarget=this.turn*.96+w[0]*.25+sin(this.clock*3.65)*gust*.14;
-    this.rollVelocity+=(17*(bankTarget-s.bank)-6.8*this.rollVelocity)*H;
-    s.bank=clamp(s.bank+this.rollVelocity*H,-1.13,1.13);
+    const bankTarget=.76*this.turn+.25*w[0]+.08*gust;
+    this.rollVelocity+=(72*(bankTarget-s.bank)-14.4*this.rollVelocity)*H;
+    s.bank=clamp(s.bank+this.rollVelocity*H,-.9,.9);
 
-    // Ecuaciones de planeo en unidades de escena. La gravedad intercambia
-    // altura por velocidad. El ángulo de ataque cae al recuperar el planeo.
-    const g=.43, v=this.v, low=1-ramp(.23,.407,v);
-    const floor=air.ocean?-2.79:-1.47;
-    const assist=ramp(floor+.46,floor-.74,s.y)*.47-ramp(2.1,3.75,s.y)*.38;
-    const trim=-.074+.035*Math.cos(this.clock*.63)-(air.ocean?.178*(1-ramp(3,10,this.clock)):0);
-    const desired=clamp(trim+this.pull*.74+assist-.41*low,-.89,.69);
-    if(v<.29 || s.pitch-this.path>.34)this.recovering=true;
-    if(v>.459 && s.pitch-this.path<.18)this.recovering=false;
-    const demand=desired+.09*(1-low)+.033*abs(s.bank)+gust*.26;
-    const goal=this.recovering?Math.min(-.08,this.path+.12):clamp(demand,this.path-.16,this.path+.265);
-    this.pitchVelocity+=(14.7*(goal-s.pitch)-6.5*this.pitchVelocity)*H;
-    s.pitch=clamp(s.pitch+this.pitchVelocity*H,-.98,.87);
-    // En una pérdida, alinear el morro con el flujo antes de levantarlo.
-    if(this.recovering){
-      s.pitch=damp(s.pitch,this.path+.123,8,H);
-      this.pitchVelocity*=exp(-6*H);
-    }
+    // El morro responde al mando antes que la trayectoria. Una reserva de
+    // sustentación compensa alabeo y tirones largos, sin fijar la velocidad.
+    const g=.43,v=this.v,low=1-ramp(.26,.42,v);
+    const trim=-.026+.021*cos(this.clock*.68);
+    const demand=trim+this.pull*.82-.24*low+.21*gust;
+    this.recovering=v<.305||s.pitch-this.path>.39;
+    const goal=clamp(demand,this.path-.31,this.path+(this.recovering?.115:.33));
+    this.pitchVelocity+=H*(78*(goal-s.pitch)-15.8*this.pitchVelocity);
+    s.pitch=clamp(s.pitch+this.pitchVelocity*H,-.95,.87);
     const alpha=s.pitch-this.path;
-    const stall=ramp(.275,.59,abs(alpha));
-    const lift=v*v*clamp(1.08+9.2*alpha,-1.08,3.86)*(1-.84*stall);
-    const drag=v*v*(.127+.84*alpha*alpha+.12*s.bank*s.bank+.47*stall);
-    this.v=clamp(v+(-drag-g*sin(this.path))*H,.156,1.13);
-    this.path=clamp(this.path+H*(lift*cos(s.bank)-g*cos(this.path))/v,-1.14,.90);
-    s.yaw+=H*(Math.max(.115,lift)*sin(s.bank)/(v*Math.max(.62,cos(this.path)))+.018*w[0]);
-    const floorLift=.19*ramp(floor+.3,floor-1,s.y)+.86*Math.max(0,floor-.57-s.y);
-    s.x+=H*(this.v*cos(this.path)*sin(s.yaw)+w[0]);
-    s.z+=H*(-this.v*cos(this.path)*cos(s.yaw)+w[2]);
-    s.y+=H*(this.v*sin(this.path)+w[1]+floorLift-.14*ramp(2.36,3.7,s.y)-.64*Math.max(0,s.y-3.5));
+    const stall=ramp(.29,.56,abs(alpha));
+    const bankCos=cos(s.bank);
+    const trimLift=g*cos(this.path)/bankCos;
+    const natural=v*v*clamp(1.46+8.6*alpha,-.95,3.9)*(1-.77*stall);
+    const lift=.32*natural+.68*(trimLift+2.88*(alpha-.031));
+    const drag=v*v*(.127+.84*alpha*alpha+.105*s.bank*s.bank+.45*stall);
+    const support=.016+(.51-v)*1.74+Math.max(0,sin(this.path))*.32+.21*low;
+    this.v=clamp(v+H*(support-drag-g*sin(this.path)),.235,.83);
+    this.path=clamp(this.path+H*(lift*bankCos-g*cos(this.path))/v,-.98,.91);
+    const yawRate=.84*this.turn+.66*g*Math.tan(s.bank)/Math.max(.36,v)+.34*avoid*side;
+    s.yaw+=H*(yawRate+.021*w[0]);
+    let vx=this.v*cos(this.path)*sin(s.yaw)+w[0];
+    let vz=-this.v*cos(this.path)*cos(s.yaw)+w[2];
+    // Frenar sólo la componente exterior. El avión puede deslizarse en
+    // tangente. Con el límite encogido se recupera la región sin cortes.
+    if(radius>.71){
+      let nx=dx/(rx*rx),nz=dz/(rz*rz);
+      const inv=1/hypot(nx,nz);nx*=inv;nz*=inv;
+      const brake=Math.max(0,vx*nx+vz*nz)*ramp(.71,1,radius)+.35*ramp(.96,1.22,radius);
+      vx-=nx*brake;vz-=nz*brake;
+    }
+    let vy=this.v*sin(this.path)+.68*w[1];
+    vy-=Math.max(0,vy)*downAssist+Math.min(0,vy)*upAssist;
+    vy+=.18*(upAssist-downAssist);
+    s.x+=H*vx;s.z+=H*vz;s.y+=H*vy;
 
     // Dos resortes amortiguados, con velocidad local y gradiente transversal.
     for(let side=-1;side<=1;side+=2){
       const tip=air.wind(s.x+side*.27*cos(s.yaw),s.y-.08*side*sin(s.bank),s.z+side*.27*sin(s.yaw),air.time,this.tip);
       const k=side<0?'left':'right', r=side<0?'leftRate':'rightRate';
-      const pulse=air.noise(s.x*.38+side*.104,s.y*.31+this.clock*.29,s.z*.26+this.clock*.63,2)-.5;
-      const pressure=.036*lift+.042*v*v+.154*tip[1]+side*(.022*this.rollVelocity+.043*tip[0])+.021*this.pitchVelocity;
-      const target=clamp(pressure+pulse*(.016+.036*v+.093*abs(gust)+.05*stall),-.058,.109);
+      const pulse=air.windSample(s.x*.38+side*.104,s.y*.31+this.clock*.29,s.z*.26+this.clock*.63,2)-.5;
+      const pressure=.036*lift+.042*v*v+.154*tip[1]+side*(.012*this.rollVelocity+.063*tip[0])+.021*this.pitchVelocity;
+      const target=clamp(pressure+pulse*(.016+.036*v+.093*abs(gust)+.05*stall),-.051,.112);
       this[r]+=H*(340*(target-s[k])-13*this[r]);
       s[k]+=H*this[r];
     }
@@ -121,14 +148,16 @@ export class Glider {
     this.follow=damp(this.follow,this.targetView,5.6,dt);
     if(abs(this.follow-this.targetView)<.001)this.follow=this.targetView;
     const follow=ramp(0,1,this.follow);
-    this.camPitch=damp(this.camPitch,p.pitch,10,dt);
-    this.camBank=damp(this.camBank,p.bank,9,dt);
-    this.trailYaw=damp(this.trailYaw,p.yaw,5,dt);
+    if(playing){
+      this.camPitch=damp(this.camPitch,p.pitch,10,dt);
+      this.camBank=damp(this.camBank,p.bank,9,dt);
+      this.trailYaw=damp(this.trailYaw,p.yaw,7.2,dt);
+    }
     const vf=.527+.42*(1-ramp(.43,1.77,aspect))+.07*(this.v-.47);
     camera.fov[0]=vf*aspect;camera.fov[1]=vf;
     const sideView=follow*(this.trailYaw-p.yaw);
     const cameraPitch=p.pitch+clamp(this.camPitch-p.pitch,-.085,.085)*(.34+.62*follow)-follow*.158;
-    const cameraRoll=(1-.69*follow)*(.62*p.bank+.38*this.camBank);
+    const cameraRoll=(1-.69*follow)*(.43*p.bank+.49*this.camBank);
     axes(camera.basis,p.yaw+sideView,cameraPitch,cameraRoll);
     const away=Math.max(2.4,1.81/(vf*aspect));
     const o=this.offset;
@@ -144,70 +173,6 @@ export class Glider {
     this.sun=damp(this.sun,air.sunlight(p.x,p.y,p.z,camera.sun),8,dt);
     camera.moving=playing||this.follow!==this.targetView;
     return camera.moving;
-  }
-}
-
-const MAX=88;
-export class Lens {
-  constructor(){
-    this.list=Array.from({length:MAX},()=>({r:0}));
-    this.buffer=new Float32Array(MAX*8);
-    this.clear();
-  }
-  clear(){
-    for(const d of this.list)d.r=0;
-    this.credit=this.count=this.cover=0;
-  }
-  advance(dt,plane,air,aspect,lite){
-    const max=lite?52:MAX, wet=plane.moist,v=plane.v;
-    const width=Math.max(1,aspect), height=Math.max(1,1/aspect);
-    const flow=plane.wind[0]*cos(plane.pose.yaw)+plane.wind[2]*sin(plane.pose.yaw);
-    const sideways=flow*.37+sin(plane.pose.bank)*.032;
-    this.credit=wet>.02?Math.min(3,this.credit+dt*wet*(20+v*37)):0;
-    let total=0, count=0;
-    for(let i=0;i<MAX;i++){
-      const d=this.list[i];
-      if(d.r<=0)continue;
-      d.age+=dt;
-      const dry=1-ramp(.02,.42,wet);
-      const evaporate=dry*d.dryRate+(d.age>d.life||i>=max ? .88 : .026);
-      d.r-=dt*evaporate*(.011+.33*d.r);
-      if(d.r<=.0014){d.r=0;continue}
-      const slide=ramp(.009,.041,d.r);
-      d.vx=damp(d.vx,(sideways+(.42*v+.056)*(d.x-.5))*slide,3,dt);
-      d.vy=damp(d.vy,(-.037+plane.wind[1]*.12+(d.y-.42)*v*.46)*slide,4,dt);
-      d.x+=dt*d.vx/width;d.y+=dt*d.vy/height;
-      if(d.x<-.055||d.x>1.055||d.y<-.05||d.y>1.05){d.r=0;continue}
-      for(let j=0;j<i;j++){
-        const other=this.list[j];
-        if(other.r<=0)continue;
-        const x=(other.x-d.x)*width,y=(other.y-d.y)*height;
-        if(x*x+y*y<.58*(other.r+d.r)**2){
-          const m=d.r*d.r+other.r*other.r;
-          d.x+=x/width*other.r*other.r/m; d.y+=y/height*other.r*other.r/m;
-          d.r=Math.min(.052,Math.sqrt(m));
-          other.r=0;
-        }
-      }
-    }
-    for(const d of this.list)total+=Math.PI*d.r*d.r;
-    for(const d of this.list){
-      if(!d.r&&this.credit>=1&&total<.078*aspect*height*height&&count<max){
-        this.credit--;
-        d.x=.015+Math.random()*.97;d.y=.023+Math.random()*.954;
-        if(Math.abs(d.x-.5)<.19 && Math.abs(d.y-.5)<.18)d.x=d.x<.5?d.x*.47:.55+.45*d.x;
-        d.r=(.003+.036*Math.random()**1.37)*(1+.16*(aspect<.65||aspect>1.6));
-        d.vx=d.vy=d.age=0; d.life=2+Math.random()*6;
-        d.dryRate=.20+Math.random()*.77;d.seed=Math.random()*6.28;
-        total+=Math.PI*d.r*d.r;
-      }
-      if(!d.r)continue;
-      const k=count++*8,b=this.buffer;
-      b[k]=d.x; b[k+1]=d.y; b[k+2]=d.r*ramp(0,.17,d.age+.012); b[k+3]=d.seed;
-      b[k+4]=d.vx; b[k+5]=d.vy; b[k+6]=ramp(.001,.008,d.r); b[k+7]=d.age;
-    }
-    this.count=count;
-    this.cover=total/(width*height);
   }
 }
 
