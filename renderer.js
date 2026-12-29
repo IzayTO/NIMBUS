@@ -1,0 +1,159 @@
+import {vertex, light, volume, glow, finish} from './shaders.js';
+
+export const profiles = [
+  {name:'Performance', step:.069, steps:84, air:10, light:18, pixels:153600, min:88000, max:330000, target:60},
+  {name:'Balanced', step:.046, steps:124, air:18, light:24, pixels:315000, min:148000, max:630000, target:30},
+  {name:'Cinematic', step:.027, steps:208, air:32, light:34, pixels:685000, min:340000, max:1150000, target:20}
+];
+
+export function loadVolume(){
+  return new Promise((resolve,reject)=>{
+    const worker = new Worker(new URL('./volume.js', import.meta.url));
+    worker.onmessage = ({data}) => { worker.terminate(); resolve(data); };
+    worker.onerror = e => { worker.terminate(); reject(new Error(e.message || 'Error al generar el volumen')); };
+    worker.postMessage('build');
+  });
+}
+
+function compile(gl,fs){
+  const program=gl.createProgram();
+  for (const [type,source] of [[gl.VERTEX_SHADER,vertex],[gl.FRAGMENT_SHADER,fs]]) {
+    const shader=gl.createShader(type);
+    gl.shaderSource(shader,source);
+    gl.compileShader(shader);
+    if (!gl.getShaderParameter(shader,gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(shader));
+    gl.attachShader(program,shader);
+    gl.deleteShader(shader);
+  }
+  gl.linkProgram(program);
+  if (!gl.getProgramParameter(program,gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(program));
+  const uniforms = Object.create(null);
+  function loc(name){
+    return uniforms[name] ??= gl.getUniformLocation(program,name);
+  }
+  return {
+    program,
+    i:(k,x)=>gl.uniform1i(loc(k),x), f:(k,x)=>gl.uniform1f(loc(k),x),
+    v2:(k,x,y)=>gl.uniform2f(loc(k),x,y), v3:(k,v)=>gl.uniform3fv(loc(k),v),
+    v4:(k,v)=>gl.uniform4fv(loc(k),v), m3:(k,v)=>gl.uniformMatrix3fv(loc(k),false,v),
+    tex:(k,n,t)=>{
+      gl.activeTexture(gl.TEXTURE0+n);
+      gl.bindTexture(t.target,t.id);
+      gl.uniform1i(loc(k),n);
+    }
+  };
+}
+
+function texture(gl, target, wrap) {
+  const id=gl.createTexture();
+  gl.bindTexture(target,id);
+  gl.texParameteri(target,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+  gl.texParameteri(target,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+  gl.texParameteri(target,gl.TEXTURE_WRAP_S,wrap);
+  gl.texParameteri(target,gl.TEXTURE_WRAP_T,wrap);
+  if(target===gl.TEXTURE_3D) gl.texParameteri(target,gl.TEXTURE_WRAP_R,wrap);
+  return {id,target};
+}
+
+function fieldTexture(gl,data,size,repeat) {
+  const tex=texture(gl,gl.TEXTURE_3D,repeat ? gl.REPEAT : gl.CLAMP_TO_EDGE);
+  gl.texStorage3D(tex.target,1,repeat?gl.RGBA8:gl.RG8,...size);
+  gl.texSubImage3D(tex.target,0,0,0,0,...size,repeat?gl.RGBA:gl.RG,gl.UNSIGNED_BYTE,data);
+  return tex;
+}
+
+function surface(gl,width,height,mask=false) {
+  const tex=texture(gl,gl.TEXTURE_2D,gl.CLAMP_TO_EDGE);
+  gl.texStorage2D(tex.target,1,mask ? gl.R8 : gl.RGBA8,width,height);
+  const buffer=gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER,buffer);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,tex.target,tex.id,0);
+  if(gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE) throw Error('Búfer de dibujo incompleto');
+  gl.clear(gl.COLOR_BUFFER_BIT);
+  return {width,height,buffer,tex,dispose(){gl.deleteFramebuffer(buffer);gl.deleteTexture(tex.id);}};
+}
+
+export function createRenderer(gl,data) {
+  gl.disable(gl.DEPTH_TEST);
+  gl.disable(gl.BLEND);
+  gl.disable(gl.DITHER);
+  gl.pixelStorei(gl.UNPACK_ALIGNMENT,1);
+  const grid = fieldTexture(gl,data.field,data.size,false);
+  const detail = fieldTexture(gl,data.noise,[data.tile,data.tile,data.tile],true);
+  const shadow=compile(gl,light), scene=compile(gl,volume), filter=compile(gl,glow), post=compile(gl,finish);
+  const atlases = [[96,60,8,6],[168,108,12,7]];
+  const maps = atlases.map(([w,h,n,m])=>surface(gl,w*n,h*m,true));
+  const prevView=new Float32Array(9), prevEye=new Float32Array(3);
+  const lastSun=new Float32Array([2,2,2]);
+  let buffers=[], read=0, frame=0, oldQuality=-1, oldMap=-1, history=0;
+  const start=(p,f)=>{
+    gl.bindFramebuffer(gl.FRAMEBUFFER,f?.buffer || null);
+    gl.viewport(0,0,f?.width || gl.drawingBufferWidth,f?.height || gl.drawingBufferHeight);
+    gl.useProgram(p.program);
+  };
+  function draw(){ gl.drawArrays(gl.TRIANGLES,0,3); }
+  function resize(w,h){
+    if(buffers[0]?.width===w && buffers[0].height===h) return;
+    for(const b of buffers) b.dispose();
+    const layer=d=>surface(gl,Math.max(1,Math.round(w/d)),Math.max(1,Math.round(h/d)));
+    buffers=[layer(1),layer(1),layer(4),layer(16)];
+    history=0;
+  }
+  function downsample(input,output){
+    start(filter,output);
+    filter.tex('uScene',0,input.tex);
+    filter.v2('uDelta',1/input.width,1/input.height);
+    draw();
+  }
+  function render(camera,time,quality,move,changingSun) {
+    const {eye,basis,sun,fov}=camera, config=profiles[quality];
+    const map=changingSun?0:1, atlas=atlases[map];
+    if(quality!==oldQuality) history=0;
+    if(map!==oldMap || quality!==oldQuality ||
+      Math.abs(sun[0]-lastSun[0])+Math.abs(sun[1]-lastSun[1])+Math.abs(sun[2]-lastSun[2])>.00015) {
+      start(shadow,maps[map]);
+      shadow.tex('uField',0,grid);
+      shadow.v3('uSun',sun);
+      shadow.v4('uAtlas',atlas);
+      shadow.i('uLightSteps',map?config.light:14);
+      draw();
+      lastSun.set(sun);
+      oldMap=map; oldQuality=quality;
+    }
+    const src=buffers[read], dst=buffers[1-read], {width:w,height:h}=dst;
+    start(scene,dst);
+    scene.tex('uField',0,grid);
+    scene.tex('uNoise',1,detail);
+    scene.tex('uShadow',2,maps[map].tex);
+    scene.tex('uHistory',3,src.tex);
+    scene.v4('uAtlas',atlas);
+    scene.f('uTime',time); scene.f('uFrame',frame);
+    scene.f('uStep',config.step);
+    scene.f('uHistoryWeight',Math.min(history/(history+1),changingSun ? .27 : (move ? .56 : .871)));
+    scene.i('uMaxSteps',config.steps);
+    scene.i('uAirSteps',config.air);
+    scene.i('uQuality',quality);
+    scene.v2('uSize',w,h);
+    scene.v2('uFov',fov[0],fov[1]);
+    scene.v3('uEye',eye); scene.v3('uSun',sun);
+    scene.m3('uCamera',basis);
+    scene.v3('uPreviousEye',prevEye); scene.m3('uPreviousView',prevView);
+    draw();
+    downsample(dst,buffers[2]); downsample(buffers[2],buffers[3]);
+    start(post,null);
+    post.tex('uScene',0,dst.tex); post.tex('uGlow',1,buffers[2].tex); post.tex('uWide',2,buffers[3].tex);
+    post.v2('uSize',w,h);
+    post.f('uSharp',move ? .27 : .62);
+    draw();
+    read=1-read;
+    prevEye.set(eye);
+    for(let i=0;i<3;i++) for(let j=0;j<3;j++) prevView[i*3+j]=basis[j*3+i];
+    frame=(frame+1)%4096;
+    history=Math.min(history+1,30);
+  }
+  return {resize,render,reset(){history=frame=0;},dispose(){
+    for(const b of [...buffers,...maps]) b.dispose();
+    for(const t of [grid,detail]) gl.deleteTexture(t.id);
+    for(const s of [shadow,scene,filter,post]) gl.deleteProgram(s.program);
+  }};
+}

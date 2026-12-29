@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1,user-scalable=no">
+  <meta name="theme-color" content="#2a2428">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="description" content="Un cúmulo volumétrico en tiempo real bajo la luz de la hora dorada.">
+  <title>NIMBUS LAB · Hora dorada</title>
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="apple-touch-icon" href="./icon-192.png">
+  <link rel="icon" type="image/png" href="./icon-192.png">
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <defs>
+      <symbol id="mark" viewBox="0 0 40 32">
+        <path d="M2 19h5c6 0 6-13 16-13a10.6 10.6 0 0 1 .5 21H19m-17-4h6c9 0 8-13 15-13a6.5 6.5 0 1 1 0 13m-21 4h6c12 0 11-13 15-13a2.5 2.5 0 0 1 0 5h-2"/>
+      </symbol>
+      <symbol id="orbit" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="7.25"/>
+        <ellipse cx="12" cy="12" rx="11.5" ry="4.1" transform="rotate(-32 12 12)"/>
+      </symbol>
+      <symbol id="sun" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="4.6"/><path d="M12 1v3m0 16v3M1 12h3m16 0h3M4.2 4.2l2.1 2.1m11.4 11.4 2.1 2.1M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/>
+      </symbol>
+      <symbol id="fly" viewBox="0 0 24 24">
+        <path d="M2.6 10.8 21.4 2.6l-7.1 18.8-3.1-8.1zm8.6 2.5L21.4 2.6"/>
+      </symbol>
+      <symbol id="pause" viewBox="0 0 24 24"><path stroke-width="3.6" d="M8 5v14M16 5v14"/></symbol>
+      <symbol id="play" viewBox="0 0 24 24"><path d="m7 4 12 8-12 8Z" fill="currentColor"/></symbol>
+      <symbol id="reset" viewBox="0 0 24 24"><path d="M3.6 9a8.6 8.6 0 1 1 1.1 8.1M3.6 3.7V9H9"/></symbol>
+      <symbol id="hide" viewBox="0 0 24 24"><path d="M3 9V4h5m8 0h5v5m0 6v5h-5m-8 0H3v-5"/></symbol>
+      <symbol id="layers" viewBox="0 0 24 24"><path d="m2 7 10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5"/></symbol>
+      <symbol id="pulse" viewBox="0 0 24 24"><path d="M1.5 12h5l3.7-9 4.4 18 3.1-9h4.8"/></symbol>
+      <symbol id="arrow" viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></symbol>
+      <symbol id="sunset" viewBox="0 0 32 32">
+        <path d="M3 21h26M6 25h12m4 0h4m-16 4h11M8 21a8 8 0 1 1 16 0M16 4v4M5 9l3 3M27 9l-3 3M2 16l3 1m22 0 3-1"/>
+      </symbol>
+    </defs>
+  </svg>
+  <main>
+    <canvas id="sky" width="1" height="1" aria-label="Cúmulo volumétrico interactivo. Arrastra para mover la cámara o la luz."></canvas>
+    <div id="ui">
+      <header>
+        <div class="brand"><svg aria-hidden="true"><use href="#mark"/></svg><span>NIMBUS <b>LAB</b></span></div>
+        <div class="tools glass" role="group" aria-label="Escena">
+          <button id="toggle" aria-label="Pausar" title="Pausar"><svg><use href="#pause"/></svg></button>
+          <button id="home" aria-label="Restablecer escena" title="Restablecer escena"><svg><use href="#reset"/></svg></button>
+          <button id="clean" aria-label="Ocultar controles" title="Ocultar controles"><svg><use href="#hide"/></svg></button>
+        </div>
+      </header>
+      <nav class="glass" aria-label="Interacción">
+        <button aria-pressed="true" data-mode="orbit" title="Girar y acercar"><svg><use href="#orbit"/></svg>Orbit</button>
+        <button aria-pressed="false" data-mode="sun" title="Mover el Sol"><svg><use href="#sun"/></svg>Sun</button>
+        <button aria-pressed="false" data-mode="fly" title="Vuelo guiado"><svg><use href="#fly"/></svg>Fly</button>
+      </nav>
+      <div class="bottom">
+        <section class="glass pop" id="metrics" aria-label="Diagnóstico" hidden>
+          <div class="metricTitle"><strong id="profileName">Balanced</strong><small>WebGL 2</small></div>
+          <div class="numbers"><span id="fps">— FPS</span><span id="ms">— ms</span></div>
+          <div>Resolución interna <span id="resolution">—</span></div>
+          <div>Muestras por rayo <span id="samples">—</span></div>
+          <div>Uso sin conexión <span id="cacheState">Preparando…</span></div>
+        </section>
+        <div id="qualities" class="glass pop" role="group" aria-label="Perfil gráfico" hidden>
+          <button data-profile="0" aria-pressed="false">Performance</button>
+          <button data-profile="1" aria-pressed="true">Balanced</button>
+          <button data-profile="2" aria-pressed="false">Cinematic</button>
+        </div>
+        <footer class="glass">
+          <div class="scene"><svg><use href="#sunset"/></svg><div>Cúmulo<small>Hora dorada</small></div></div>
+          <span class="line"></span>
+          <button id="quality" aria-controls="qualities" aria-expanded="false" title="Perfil gráfico">
+            <svg><use href="#layers"/></svg><span id="qualityName">Balanced</span><svg class="caret"><use href="#arrow"/></svg>
+          </button>
+          <span class="line"></span>
+          <button id="stats" aria-expanded="false" aria-controls="metrics" aria-label="Diagnóstico" title="Diagnóstico"><svg><use href="#pulse"/></svg></button>
+        </footer>
+      </div>
+    </div>
+    <div id="toast" role="status" hidden></div>
+    <div id="loading" role="status">
+      <svg><use href="#mark"/></svg>
+      <span id="status">Formando la nube…</span>
+      <button id="retry" hidden>Reintentar</button>
+    </div>
+    <noscript>Activa JavaScript para ver NIMBUS LAB.</noscript>
+  </main>
+  <script type="module" src="./app.js"></script>
+  <script>if(location.protocol==='file:')document.querySelector('#status').textContent='Abre el proyecto desde GitHub Pages o un servidor local.';</script>
+</body>
+</html>

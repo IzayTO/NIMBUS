@@ -1,0 +1,259 @@
+// GLSL ES 3.00. Solo se requieren formatos filtrables del núcleo de WebGL 2.
+export const vertex = `#version 300 es
+out vec2 uv;
+void main(){
+    uv = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
+    gl_Position = vec4(uv*2.0-1.0,0,1);
+}`;
+
+const header = `#version 300 es
+precision highp float;
+precision highp sampler3D;
+precision highp sampler2D;
+in vec2 uv;
+out vec4 frag;
+
+uniform sampler3D uField, uNoise;
+uniform vec3 uSun;
+uniform vec4 uAtlas; // ancho y alto por corte, columnas y filas
+const vec3 box = vec3(3.5, 2.25, 2.0);
+const vec3 scale = 0.5 / box;
+const float extinction = 29.0;
+float sat(float x) { return clamp(x,0.,1.); }
+vec3 fieldUV(vec3 p){ return p*scale+.5; }
+float density(float d) { return smoothstep(-.024,.112,d); }
+vec3 safeInv(vec3 v) {
+    return mix(vec3(-1.), vec3(1.), greaterThanEqual(v,vec3(0.))) / max(abs(v),vec3(.00001));
+}
+vec2 slab(vec3 p, vec3 invD) {
+    vec3 a = (-box-p) * invD, b = (box-p)*invD;
+    vec3 l=min(a,b), h=max(a,b);
+    return vec2(max(0.,max(l.x,max(l.y,l.z))),min(h.x,min(h.y,h.z)));
+}
+float hash(vec2 p) {
+    return fract(52.9829189*fract(dot(p,vec2(.06711056,.00583715))));
+}
+// Curva reversible de almacenamiento HDR en un búfer normalizado de 8 bits.
+vec3 encode(vec3 c){return sqrt(c/(1.+c));}
+vec3 decode(vec3 q){return q*q/max(vec3(.003),1.-q*q);}
+`;
+
+// Volumen de profundidad óptica al sol, independiente del punto de vista.
+// Los primeros pasos se concentran cerca de la muestra para preservar el relieve.
+export const light = header + `
+uniform int uLightSteps;
+void main() {
+    vec2 slice = floor(gl_FragCoord.xy / uAtlas.xy);
+    float k = slice.y*uAtlas.z+slice.x;
+    vec3 tc = vec3(fract(gl_FragCoord.xy/uAtlas.xy),(k+.5)/(uAtlas.z*uAtlas.w));
+    vec3 origin = (tc-.5)/scale;
+    float endT = slab(origin, safeInv(uSun)).y;
+    float t = .0, integral = 0.;
+    float inc = 1.0/float(uLightSteps);
+    for(int j=0; j<36; ++j) {
+        if(j>=uLightSteps || integral>3.) break;
+        float f=float(j+1)*inc;
+        float next=min(endT, .62*f+2.38*f*f+5.8*f*f*f);
+        vec3 tc2=tc+uSun*scale*((t+next)*.5);
+        float d=textureLod(uField,tc2,0.).r-.55;
+        integral+=density(d)*(next-t);
+        if(next>=endT) break;
+        t=next;
+    }
+    frag=vec4(sqrt(clamp(integral*.32,0.,1.)),0.,0.,1.);
+}`;
+
+export const volume = header + `
+uniform sampler2D uShadow, uHistory;
+uniform float uTime, uFrame, uHistoryWeight, uStep;
+uniform vec2 uFov, uSize;
+uniform vec3 uEye, uPreviousEye;
+uniform mat3 uCamera, uPreviousView;
+uniform int uMaxSteps, uQuality, uAirSteps;
+
+float depthAt(vec3 p) {
+    vec3 tc=fieldUV(p);
+    float count=uAtlas.z*uAtlas.w;
+    float z=clamp(tc.z*count-.5,.0,count-1.001);
+    float k=floor(z);
+    vec2 xy=clamp(tc.xy,.5/uAtlas.xy,1.-.5/uAtlas.xy);
+    vec2 a=vec2(mod(k,uAtlas.z),floor(k/uAtlas.z));
+    vec2 b=vec2(mod(k+1.,uAtlas.z),floor((k+1.)/uAtlas.z));
+    float d0=textureLod(uShadow,(a+xy)/uAtlas.zw,0.).r;
+    float d1=textureLod(uShadow,(b+xy)/uAtlas.zw,0.).r;
+    float d=mix(d0,d1,fract(z));
+    return d*d*(extinction/.32);
+}
+
+// Henyey-Greenstein, normalizada respecto de la fase isotrópica.
+float hg(float mu,float g) {
+    float den=max(.0001,1.+g*g-2.*g*mu);
+    return (1.-g*g)/(den*sqrt(den));
+}
+
+vec3 sky(vec3 rd, float mu, vec3 sunColor) {
+    float h=rd.y;
+    vec3 lower=vec3(.125,.086,.089);
+    vec3 horizon=vec3(.31,.213,.15);
+    vec3 zenith=vec3(.129,.11,.147);
+    vec3 c=mix(lower,horizon,smoothstep(-.5,.04,h));
+    c=mix(c,zenith,smoothstep(-.025,.57,h));
+    float sunset=1.-smoothstep(.14,.98,uSun.y);
+    c=mix(c,vec3(.14,.27,.53)*(.62+.35*(1.-h)),1.-sunset);
+    float theta=length(rd-uSun);
+    c=mix(c,vec3(.063,.102,.212),.48*smoothstep(.08,.84,theta)*smoothstep(.01,.5,h));
+    float halo=.136*exp(-theta*4.)+.42*exp(-theta*11.)
+              +.014/(.009+theta*theta)+.0024/(.00035+theta*theta);
+    float disc=1.-smoothstep(.010,.014,theta);
+    return c+sunColor*(halo+14.*disc);
+}
+
+// Integramos también la luz en el aire entre el ojo y la masa opaca.
+// El rayo de luz que llega desde fuera del campo se proyecta a su cara de entrada.
+float airVisibility(vec3 rd, float limit, float rnd) {
+    vec3 invL=safeInv(uSun);
+    float sum=0.;
+    for(int i=0; i<36; ++i) {
+        if(i>=uAirSteps)break;
+        float t=limit*((float(i)+rnd)/float(uAirSteps));
+        vec3 q=uEye+rd*t;
+        vec2 hit=slab(q,invL);
+        if(hit.x<hit.y) {
+            float tau=depthAt(q+uSun*hit.x);
+            sum+=1.-exp(-tau*.64);
+        }
+    }
+    return 1.-sum/float(uAirSteps);
+}
+
+void main() {
+    float jitter=fract(hash(gl_FragCoord.xy)+uFrame*.61803399);
+    vec2 subpixel=fract(uFrame*vec2(.754877666,.56984029))-.5;
+    vec2 xy=2.*(uv+subpixel*.8/uSize)-1.;
+    vec3 rd=normalize(uCamera*vec3(xy*uFov,1.));
+    float mu=clamp(dot(rd,uSun),-1.,1.);
+    float aureole=smoothstep(.85,1.,mu);
+    float back=smoothstep(.36,.99,mu);
+    vec3 solar=mix(vec3(1.,.44,.10),vec3(1.,.943,.84),smoothstep(-.10,.58,uSun.y));
+    vec3 sunColor=solar*vec3(1.,1.13,1.23);
+    vec3 bg=sky(rd,mu,sunColor);
+    vec2 hit=slab(uEye,safeInv(rd));
+    float t=hit.x;
+    float T=1., weightedDepth=0.;
+    vec3 radiance=vec3(0.);
+    vec3 winds=vec3(uTime*.012,uTime*.005,uTime*.003);
+    vec3 waves=.018*vec3(sin(uTime*.17),sin(uTime*.28),cos(uTime*.21)-1.);
+    float single=.48*hg(mu,.756)+.24*hg(mu,-.24)+.08;
+    float multiple=hg(mu,.34);
+    if(t<hit.y) {
+        for(int i=0;i<208;i++) {
+            if (i>=uMaxSteps || t>=hit.y || T<.004) break;
+            vec3 p=uEye+rd*t;
+            vec2 s=textureLod(uField,fieldUV(p+waves*(.6+.23*p.y)),0.).rg;
+            float d=s.r-.55;
+            if(d<-.125) {
+                t+=max(uStep,(-d-.069)*.51);
+                continue;
+            }
+            float stepScale = mix(.71,1.44,smoothstep(.005,.19,d));
+            float ds=min(hit.y-t,uStep*stepScale);
+            if(ds<=0.) break;
+            p+=rd*((.5+.72*(jitter-.5))*ds);
+            vec3 coord=p+waves*(.6+.23*p.y);
+            s=textureLod(uField,fieldUV(coord),0.).rg;
+            d=s.r-.55;
+            vec4 detail=textureLod(uNoise,(coord-winds)*.97,0.);
+            d+=(detail.a-.5)*.125+(detail.g-.5)*.063;
+            if(uQuality>0 && abs(d)<.24){
+                vec3 q=(coord.zxy+winds.yzx*.65)*2.11+(detail.rgb-.5)*.063;
+                vec4 fine=textureLod(uNoise,q,0.);
+                d+=.086*(fine.a-.52)+.046*(fine.b-.5);
+                if(uQuality==2) d+=.047*(textureLod(uNoise,q.yzx*2.36,0.).a-.51);
+            }
+            float rho=density(d);
+            if(rho>.0004) {
+                float tau=depthAt(coord);
+                tau=max(0.,tau+(rho-density(s.r-.55))*.57);
+                float opacity=1.-exp(-rho*extinction*ds);
+                float w=T*opacity;
+                float powder=1.-exp(-4.2*rho);
+                // Sucesivas aproximaciones de dispersión, cada vez menos
+                // direccionales, con una longitud de transporte creciente.
+                float direct=single*exp(-tau*1.21);
+                float scatter=.55*multiple*exp(-tau*.39)
+                            +.28*exp(-tau*.126)+.1*exp(-tau*.047);
+                float brightness=(direct+scatter)*(.63+.45*powder);
+                vec3 ambient=mix(vec3(.048,.038,.051),vec3(.101,.086,.122),s.g);
+                ambient*=.62+.37*smoothstep(-1.4,1.25,p.y)+.13*detail.g;
+                // La base fina recibe luz reflejada desde las capas inferiores.
+                float baseLight=1.-smoothstep(-1.38,-1.12,p.y);
+                ambient+=baseLight*baseLight*solar*(.12+.53*back)*(.36+.64*s.g);
+                vec3 source=ambient+solar*brightness*(1.03-.32*back);
+                radiance+=w*source;
+                weightedDepth+=w*t;
+                T*=1.-opacity;
+            }
+            t+=ds;
+        }
+    }
+    float range=length(uEye);
+    float meanDist=T<.997 ? weightedDepth/max(.003,1.-T) : range;
+    vec3 color=radiance+T*bg;
+    float haze=(.016+.026*back)*min(meanDist/8.,1.35);
+    color=mix(color,vec3(.67,.47,.36),haze*(1.-T));
+    if(aureole>.001) {
+        float extent=mix(meanDist,range+1.8,T);
+        float lit=airVisibility(rd,extent,.5+.82*(jitter-.5));
+        float phase=.24+.76*exp(-length(rd-uSun)*5.);
+        float air=aureole*phase*min(1.15,extent*.13);
+        color+=sunColor*air*mix(.92,.56,T)*lit;
+        color*=1.-air*(1.-lit)*mix(.18,.93,T);
+    }
+    vec3 code=encode(max(vec3(0.),color));
+    // Reproyección del centro óptico y rechazo de desoclusiones.
+    float depth=meanDist/22.;
+    vec3 prev=uPreviousView*(uEye+rd*meanDist-uPreviousEye);
+    vec2 histUV=.5+.5*prev.xy/(max(.01,prev.z)*uFov)-subpixel*.8/uSize;
+    float valid=step(.01,prev.z)*step(max(abs(histUV.x-.5),abs(histUV.y-.5)),.50);
+    vec4 hist=texture(uHistory,histUV);
+    float reproj=abs(hist.a-length(prev)/22.);
+    float weight=uHistoryWeight*valid*(1.-smoothstep(.003,.04,reproj));
+    vec3 delta=abs(hist.rgb-code);
+    weight*=1.-.72*smoothstep(.134,.41,max(delta.x,max(delta.y,delta.z)));
+    frag=vec4(mix(code,hist.rgb,weight),depth);
+}`;
+
+// Filtrado separable por escalas. El alpha del render contiene profundidad.
+export const glow = header + `
+uniform sampler2D uScene;
+uniform vec2 uDelta;
+void main(){
+    vec3 c=texture(uScene,uv+uDelta).rgb+texture(uScene,uv-uDelta).rgb
+          +texture(uScene,uv+vec2(uDelta.x,-uDelta.y)).rgb
+          +texture(uScene,uv+vec2(-uDelta.x,uDelta.y)).rgb;
+    frag=vec4(c*.25,1.);
+}`;
+
+export const finish = header + `
+uniform sampler2D uScene, uGlow, uWide;
+uniform vec2 uSize;
+uniform float uSharp;
+void main(){
+    vec2 h=1./uSize;
+    vec3 center=texture(uScene,uv).rgb;
+    vec3 avg=.25*(texture(uScene,uv+vec2(h.x,0.)).rgb+texture(uScene,uv-vec2(h.x,0.)).rgb
+                +texture(uScene,uv+vec2(0.,h.y)).rgb+texture(uScene,uv-vec2(0.,h.y)).rgb);
+    vec3 detail=clamp((center-avg)*uSharp,vec3(-.032),vec3(.032));
+    vec3 c=decode(clamp(center+detail,.0,.999));
+    vec3 g=decode(texture(uGlow,uv).rgb), w=decode(texture(uWide,uv).rgb);
+    c+=.047*max(g-.49,0.)+.047*max(w-.46,0.);
+    // Curva fílmica con hombro suave y negros ligeramente levantados.
+    vec2 q=uv-.5;
+    c*=1.13*(1.-.33*dot(q,q));
+    c=(c*(1.67*c+.23))/(c*(1.67*c+1.05)+.24);
+    c=pow(clamp(c,0.,1.),vec3(.49));
+    c=mix(c,vec3(.055,.04,.062),.006);
+    c*=vec3(1.012,1.004,.97);
+    c+=vec3((hash(gl_FragCoord.xy)-.5)*.007);
+    frag=vec4(c,1.);
+}`;
