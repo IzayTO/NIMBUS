@@ -101,7 +101,7 @@ export function gestures(canvas,camera,{tap,begin,wake,stick}){
   function start(e) {
     if((e.button!==0 && e.button!==2) || pointers.size>=(camera.mode==='paper'?1:2))return;
     e.preventDefault();
-    begin();
+    if(begin()===false)return;
     if(pointers.size===0){
       stamp=performance.now(); tapId=e.pointerId;
       startX=e.clientX; startY=e.clientY;
@@ -160,6 +160,7 @@ export function gestures(canvas,camera,{tap,begin,wake,stick}){
   document.addEventListener('visibilitychange',clear);
   canvas.addEventListener('wheel',e=>{
     e.preventDefault();
+    if(begin()===false)return;
     camera.zoom(Math.exp(clamp(e.deltaY*(e.deltaMode ? .023 : .0012),-.3,.3)));
     wake();
   },{passive:false});

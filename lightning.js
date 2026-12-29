@@ -1,7 +1,9 @@
 // Canales en coordenadas del mundo. Los puntos de emisión alimentan tanto
 // el campo de luz como los reflejos. El orden permite recortar ramas menores.
 export const MAX_SEGMENTS=448;
-const delay=[0,37,26,18,12.6,8.8,6.2,4.45,3.32,2.32,1.68];
+export const SLOT_COUNT=4;
+// Tiempo base entre grupos. Los brotes secundarios tienen su propio reloj.
+const delay=[0,37,26,18,12.6,8.6,5.7,3.83,2.62,1.92,1.48];
 const {random,hypot,sin,cos,exp,PI}=Math;
 const rand=(a,b)=>a+(b-a)*random();
 const unit=x=>Math.max(0,Math.min(1,x));
@@ -10,7 +12,7 @@ const distance=(a,b)=>hypot(a[0]-b[0],a[1]-b[1],a[2]-b[2]);
 
 // Se elige entre zonas condensadas de esta semilla. Genesis puede haber
 // vaciado una zona del campo inicial o incluso toda la formación.
-function occupied(air,from,kind){
+function occupied(air,from,kind,extent=1){
   const sites=air.sites;
   let best=-Infinity,point=null;
   for(let i=0;i<112&&sites.length;i++){
@@ -21,8 +23,15 @@ function occupied(air,from,kind){
     const d=hypot(x-from[0],y-from[1],z-from[2]);
     let score=rand(0,1)+rho*.13;
     if(kind==='base')score-=1.9*y;
-    if(kind==='other')score-=Math.abs(d-2.5)*.62;
-    if(kind==='internal')score-=Math.abs(d-1.14);
+    if(kind==='source'||kind==='base'){
+      for(const other of air.electric.slots){
+        if(!other.live)continue;
+        const a=other.origin;
+        score-=2.8*(1-smooth(.12,1.42,hypot(x-a[0],y-a[1],z-a[2])));
+      }
+    }
+    if(kind==='other')score-=Math.abs(d-2.5*extent)*.62;
+    if(kind==='internal')score-=Math.abs(d-1.14*extent);
     if(kind==='source')score+=Math.min(1.2,d)*.58;
     if(score>best){best=score;point=[x,y,z]}
   }
@@ -49,41 +58,54 @@ function channel(a,b,depth){
   return points;
 }
 
-export class Electricity {
+// El canal guarda el trazado de referencia para redimensionarlo sin
+// volver a sortear sus ramas. El identificador sólo cambia al editar la malla.
+class Stroke {
   constructor(){
     this.vertices=new Float32Array(12*MAX_SEGMENTS);
+    this.rest=new Float32Array(this.vertices.length);
     this.sources=new Float32Array(9*4);
-    this.pulse=new Float32Array(3);
+    this.nodes=new Float32Array(9*4);
+    this.origin=new Float32Array(3);
+    this.axis=new Float32Array(3);
+    this.mist=new Float32Array(4);
     this.stage=new Float32Array(4);
-    this.last=[0,0,0];
     this.serial=0;
-    this.clear();
+    this.stop();
   }
-  clear(){
-    this.level=this.count=this.burst=0;
-    this.age=100;this.wait=0;
-    this.duration=0;
-    this.pulse.fill(0);this.stage.fill(0);
-    this.reduced=false;
+  stop(){
+    this.live=false;this.power=this.count=this.age=0;
   }
-  tune(air){
-    const level=Math.round(unit(air.settings.activity/10)*10);
-    const reduced=air.settings.reduced;
-    if(!level){
-      if(this.level)this.clear();
-      air.bolt[3]=air.thunder=0;
-      return;
-    }
-    if(!this.level)this.wait=rand(.38,.88);
-    else if(level!==this.level)this.wait=Math.max((reduced?4.7:1.03)-this.age,this.wait*delay[level]/delay[this.level]);
-    if(reduced!==this.reduced){
-      this.burst=0;
-      if(reduced){
-        this.wait=Math.max(this.wait,4.7-this.age);
-        if(this.age<this.duration){this.age=100;air.bolt[3]=0;}
+  resize(air){
+    const length=air.settings.length;
+    // Los extremos internos se seleccionaron entre dos focos de densidad.
+    // Una corrección en vivo no debe sacar el canal de la formación.
+    const scale=this.internal?Math.max(.84,Math.min(1.14,length/this.originalLength)):length;
+    for(let i=0;i<this.count*12;i+=12){
+      for(let k=0;k<3;k++){
+        const p=this.origin[k];
+        this.vertices[i+k]=p+(this.rest[i+k]-p)*scale;
+        this.vertices[i+k+4]=p+(this.rest[i+k+4]-p)*scale;
       }
     }
-    this.level=level;this.reduced=reduced;
+    let best=-1,fallback=0;
+    for(let i=0;i<36;i+=4){
+      for(let j=0;j<3;j++)this.sources[i+j]=this.origin[j]+(this.nodes[i+j]-this.origin[j])*scale;
+      const rho=air.local(this.sources[i],this.sources[i+1],this.sources[i+2]);
+      if(i===0)this.humidity=rho;
+      // Punto de transición entre vapor denso y bruma libre.
+      const exposed=(1-rho)*(1-i*.014)+.22*rho;
+      if(exposed>best){best=exposed;fallback=i;}
+    }
+    for(let k=0;k<3;k++){
+      this.mist[k]=this.sources[fallback+k];
+      this.axis[k]=this.sources[32+k]-this.origin[k];
+    }
+    this.mist[3]=(this.internal?.48:.95)*(.48+.52*this.humidity)*Math.max(.15,best);
+    const inv=1/Math.max(.04,this.axis[0]**2+this.axis[1]**2+this.axis[2]**2);
+    for(let k=0;k<3;k++)this.axis[k]*=inv;
+    this.length=length;
+    this.serial++;
   }
   append(points,start,span,weight,order){
     const n=points.length-1, offset=random()*6.28;
@@ -99,30 +121,33 @@ export class Electricity {
       v[k+8]=start+span*i/n;v[k+9]=start+span*(i+1)/n;v[k+10]=order;v[k+11]=offset;
     }
   }
-  begin(air){
-    const k=this.level/10;
+  begin(air,level,last,secondary){
+    const k=level/10;
+    const bounds=air.bounds, extent=air.settings.length;
+    const span=.55+.45*unit((bounds.rx+bounds.rz)/3.65);
     const internal=random()<.31+.29*k;
     const kind=internal?(random()<.53?'internal':'other'):(random()<.73?'base':'side');
-    const a=occupied(air,this.last,kind==='base'?'base':'source');
+    const a=occupied(air,last,kind==='base'?'base':'source');
     if(!a)return false;
     let b;
     if(internal){
-      b=occupied(air,a,kind);
+      b=occupied(air,a,kind,extent*span);
       if(!b||distance(a,b)<.12)return false;
     }else if(kind==='base'){
-      b=[a[0]+rand(-.81,.81),Math.min(air.bounds.bottom,a[1])-rand(1.05,2.63),a[2]+rand(-.72,.72)];
+      b=[a[0]+rand(-.81,.81),Math.min(air.bounds.bottom,a[1])-rand(1.05,2.63)*span,a[2]+rand(-.72,.72)];
     }else{
       const side=a[0]>air.bounds.x?1:-1;
-      b=[air.bounds.x+side*(air.bounds.rx+rand(.4,1.74)),a[1]+rand(-1.54,.56),a[2]+rand(-1.2,1.2)];
+      b=[air.bounds.x+side*(air.bounds.rx+rand(.4,1.74)*span),a[1]+rand(-1.54,.56),a[2]+rand(-1.2,1.2)];
     }
     this.kind=kind;
     this.hidden=internal&&random()<.53;
-    this.last=a;
+    this.origin.set(a);this.internal=internal;this.originalLength=extent;
+    this.reduced=air.settings.reduced;
     this.count=0;
     const main=channel(a,b,6);
     if(!this.hidden){
       this.append(main,0,.95,rand(.82,1.16),0);
-      const forks=3+Math.floor(random()*5);
+      const forks=2+Math.floor(random()*7);
       const branches=[];
       for(let j=0;j<forks;j++){
         const u=rand(.04,.86),index=Math.floor(u*(main.length-1)),p=main[index];
@@ -146,49 +171,119 @@ export class Electricity {
     // Nueve emisores, agrupados por tercio de la trayectoria. El primero
     // siempre nace en la nube aun si el resto de la descarga sale al aire.
     for(let i=0;i<9;i++){
-      const f=i===0?0:(i+rand(-.38,.38))/8;
+      const f=i===0?0:i===8?1:(i+rand(-.38,.38))/8;
       const p=main[Math.floor(unit(f)*(main.length-1))];
       this.sources.set(p,4*i);
       this.sources[4*i+3]=rand(.61,1.24)*(i===0?1.4:1);
     }
-    this.serial++;
-    this.age=0;
-    this.peak=rand(.68,1.29);
-    this.leader=rand(.057,.106);
-    this.echo=!this.reduced&&random()<.18+.53*k?rand(.17,.269):0;
-    this.echoStrength=rand(.25,.74);
-    this.duration=this.reduced?.91:this.leader+.37+this.echo;
+    this.rest.set(this.vertices);this.nodes.set(this.sources);
+    this.resize(air);
+    this.live=true;this.age=0;
+    this.peak=rand(.68,1.29)*(secondary?rand(.49,.86):1);
+    this.leader=rand(.057,.112);
+    this.echo=!this.reduced&&random()<.18+.52*k?rand(.185,.31):0;
+    this.echoStrength=rand(.23,.69);
+    this.duration=this.reduced?.98:this.leader+.37+this.echo;
     this.hue=rand(0,1);
-    if(!this.burst&&random()<.44*k*k)this.burst=1+Math.floor(random()*k*2.25);
-    const interval=this.burst?rand(1.08,1.68):delay[this.level]*rand(.63,1.44);
-    if(this.burst)this.burst--;
-    this.wait=Math.max(this.reduced?4.7:1.03,interval);
-    air.bolt.set(a);air.thunder=this.peak*(this.reduced?.42:.68)/(1+.46*k);
     return true;
   }
-  advance(air,dt){
-    air.thunder=0;
-    this.tune(air);
-    if(!this.level)return;
-    this.wait-=dt;
-    if(this.wait<=0&&!this.begin(air))this.wait=.82;
-    if(this.age>=this.duration){air.bolt[3]=0;return;}
+  advance(dt){
     this.age+=dt;
     const t=this.age-this.leader;
     const echo=this.echo?this.echoStrength*smooth(this.echo-.049,this.echo,t)*exp(-Math.max(0,t-this.echo)*19):0;
     const main=smooth(-this.leader,0,t)*exp(-Math.max(0,t)*12);
     const soft=.26*smooth(0,.32,this.age)*(1-smooth(.34,.91,this.age));
     const power=this.peak*(this.reduced?soft:(main+echo)*(1-smooth(this.duration-.124,this.duration,this.age)));
-    air.bolt[3]=power;
+    this.power=power;
+    if(this.age>=this.duration){this.stop();return;}
     const progress=this.reduced?smooth(0,.37,this.age):unit(this.age/this.leader);
     const tail=echo>.06?.38+.54*this.echoStrength:1;
     this.stage[0]=Math.min(progress*1.28,tail*1.28);
     this.stage[1]=this.reduced?.65:unit(1-t*3.6+echo*.55);
     this.stage[2]=this.age*11;
     this.stage[3]=this.hue;
-    this.pulse[0]=.78+.22*(1-progress);
-    this.pulse[1]=smooth(.08,.65,progress)*(.95-.42*echo);
-    this.pulse[2]=smooth(.28,.92,progress)*tail;
+    this.phase=progress*tail;
   }
 }
 
+// Cada canal tiene una vida independiente. Los arranques cercanos se
+// agrupan y se limita la energía conjunta antes de iluminar la escena.
+export class Electricity {
+  constructor(){
+    this.slots=Array.from({length:SLOT_COUNT},()=>new Stroke());
+    this.events=new Float32Array(SLOT_COUNT*4);
+    this.last=new Float32Array(3);
+    this.clear();
+  }
+  clear(){
+    for(const s of this.slots)s.stop();
+    this.level=this.wait=this.burst=this.active=this.channels=this.sounds=0;
+    this.groupAge=10;this.reduced=false;
+  }
+  tune(air){
+    const level=Math.round(unit(air.settings.activity/10)*10);
+    const reduced=air.settings.reduced;
+    if(!level){
+      if(this.level)this.clear();
+      return;
+    }
+    if(!this.level)this.wait=rand(.38,.88);
+    else if(level!==this.level){
+      this.burst=0;
+      this.wait=Math.max((reduced?4.7:1.06)-this.groupAge,this.wait*delay[level]/delay[this.level]);
+    }
+    if(reduced!==this.reduced){
+      this.burst=0;
+      if(reduced){
+        for(const s of this.slots)s.stop();
+        this.active=this.channels=this.sounds=0;
+        this.wait=Math.max(this.wait,4.7-this.groupAge);
+      }
+    }
+    for(const s of this.slots)if(s.live&&s.length!==air.settings.length)s.resize(air);
+    this.level=level;this.reduced=reduced;
+  }
+  advance(air,dt,limit=SLOT_COUNT){
+    this.sounds=0;
+    this.tune(air);
+    if(!this.level)return;
+    this.groupAge+=dt;
+    this.wait-=dt;
+    const n=this.level;
+    const capacity=this.reduced?1:Math.min(limit,n<4?1:n<8?2:n<10?3:4);
+    if(this.wait<=0){
+      const secondary=this.burst>0;
+      let s=null;
+      for(let i=0;i<capacity;i++)if(!this.slots[i].live){s=this.slots[i];break;}
+      if(s&&s.begin(air,n,this.last,secondary)){
+        this.last.set(s.origin);
+        const ev=this.events;
+        ev.set(s.origin);
+        ev[3]=s.peak*(this.reduced?.34:.68)/(1+.046*n);
+        this.sounds=1;
+        if(!secondary){
+          this.groupAge=0;
+          const chance=n===10?.94:unit((n-3)*.129);
+          this.burst=capacity>1&&random()<chance?1+Math.floor(random()*(capacity-1)):0;
+        }else this.burst--;
+        const gap=delay[n]*rand(.69,1.41);
+        // Una ráfaga comparte la subida luminosa y deja un intervalo oscuro.
+        this.wait=this.burst?rand(.039,.108):
+          Math.max((this.reduced?4.7:1.06)-this.groupAge,gap-this.groupAge);
+      }else{
+        this.burst=0;this.wait=Math.max(.65,1.06-this.groupAge);
+      }
+    }
+    let sum=0;
+    this.active=this.channels=0;
+    for(const s of this.slots){
+      if(!s.live)continue;
+      s.advance(dt);
+      if(s.live){this.active++;this.channels+=s.count;sum+=s.power;}
+    }
+    if(sum>1.57){
+      const gain=(1.57+.23*(1-exp(1.57-sum)))/sum;
+      for(const s of this.slots)s.power*=gain;
+    }
+  }
+}

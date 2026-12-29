@@ -42,8 +42,17 @@ flat in int strip;
 uniform vec3 uSun, uKey, uFill;
 uniform mat3 uModel;
 uniform vec4 uPaper;
+uniform vec3 uOffset;
+uniform vec4 uArcs[4],uHue[4];
+uniform int uCount;
 out vec4 frag;
 float hash21(vec2 p){vec3 a=fract(p.xyx*.1031);a+=dot(a,a.yzx+33.33);return fract((a.x+a.y)*a.z);}
+float fibers(vec2 p){
+  vec2 i=floor(p),t=fract(p);
+  t=t*t*(3.-2.*t);
+  return mix(mix(hash21(i),hash21(i+vec2(1.,0.)),t.x),
+             mix(hash21(i+vec2(0.,1.)),hash21(i+1.),t.x),t.y);
+}
 void main(){
   vec3 n=normalize(cross(dFdy(local),dFdx(local)));
   vec3 l=transpose(uModel)*uSun;
@@ -66,7 +75,30 @@ void main(){
   float warm=uPaper.x;
   vec3 base=vec3(1.,.98,.913);
   vec3 light=mix(uFill,vec3(dot(uFill,vec3(.299,.587,.114))),.22)*(.385+.22*abs(n.y))*(.53+.47*warm) + uKey*warm*(.215+1.69*lambert+trans+rim);
-  light+=vec3(.53,.66,1.)*uPaper.z;
+  // La humedad sigue a la hoja y a sus fibras, incluso al flexionarse.
+  float wet=0.;
+  vec3 viewer=normalize(uOffset-local);
+  if(uPaper.z>.001){
+    vec2 grainUV=local.xz*vec2(15.,8.);
+    float absorb=.62*fibers(grainUV)+.28*fibers(grainUV*3.34)+.10*fiber;
+    float threshold=.91-.56*uPaper.z-.062*edge-.071*exp(-w*15.);
+    wet=smoothstep(threshold-.18,threshold+.11,absorb)*sqrt(uPaper.z);
+    base*=mix(vec3(1.),vec3(.825,.857,.894),wet);
+    float lobe=pow(clamp(dot(reflect(-l,n),viewer),0.,1.),mix(6.,21.,wet));
+    light+=uKey*warm*lobe*wet*.102;
+  }
+  for(int i=0;i<4;i++){
+    if(i>=uCount)break;
+    if(uArcs[i].w<=0.)continue;
+    vec3 toFlash=transpose(uModel)*uArcs[i].xyz-local*.076;
+    float d2=dot(toFlash,toFlash);
+    vec3 dir=toFlash*inversesqrt(max(.000001,d2));
+    float incidence=dot(n,dir);
+    float scatter=.24+.97*max(0.,incidence)+(.18+.38*edge)*max(0.,-incidence);
+    float glint=pow(max(0.,dot(reflect(-dir,n),viewer)),14.)*.14*wet;
+    float occlusion=1.-.48*smoothstep(.0,.35,-side*dir.x)*exp(-w*6.);
+    light+=mix(uHue[i].rgb,vec3(1.),.3)*(scatter+glint)*occlusion*uArcs[i].w/(1.+2.6*d2);
+  }
   float crease=exp(-abs(w-.073)*390.)+exp(-abs(w-.947)*310.);
   vec3 c=base*light*fold*shade*(1.+rough+.36*crease);
   c=pow(max(vec3(0.),1.-exp(-1.54*c)),vec3(.48));

@@ -1,25 +1,24 @@
-# NIMBUS LAB · AERIS — Storm Refinement
+# NIMBUS LAB · TEMPEST
 
-WebGL 2, JavaScript y Web Audio. La nube, el avión y el sonido se calculan en el dispositivo. El proyecto funciona sin dependencias externas ni compilación.
-
-## Primer recorrido
-
-1. Toca el nombre de la nube en la barra inferior para abrir **Atmósfera**. Elige **Atardecer** y pulsa **Explorar**. Para recuperar el cúmulo inicial con luz dorada, usa **Original V1** (semilla 782531).
-2. Abre **Atmósfera** y mueve **Relámpagos**. El nivel 0 apaga las descargas y es el valor inicial. Los pasos 1 a 10 regulan la actividad en la misma nube. **Reducir destellos** suaviza las pulsaciones y aumenta las pausas. Ambos ajustes se aplican de inmediato. El sonido se activa por separado.
-3. Toca el **dado** de la barra superior para cambiar solo la semilla de la familia activa. Puedes consultar o introducir el número en **Atmósfera**. La formación se prepara en segundo plano. El dado se desbloquea al terminar.
-4. Elige **Paper**. Arrastra hacia arriba para subir, hacia abajo para descender y a los lados para virar. Suelta para estabilizarte. El avión recibe ayuda para regresar al acercarse al límite calculado para cada formación. El ojo alterna entre primera y tercera persona. Abrir **Atmósfera** interrumpe temporalmente el vuelo.
-
-**Orbit** permite girar con un dedo y combinar desplazamiento y pellizco con dos. **Sun** mueve el Sol o la Luna. **Fly** mantiene el vuelo guiado. En escritorio usa rueda, arrastre derecho para desplazar, WASD o flechas para pilotar, C para cambiar de cámara, H para ocultar los controles y R para reiniciar.
+Actualización de AERIS · Storm Refinement. El navegador genera la nube, la luz, el sonido y el vuelo con WebGL 2, JavaScript y Web Audio. Todo se ejecuta en el dispositivo.
 
 ## Instalación
 
-Descomprime el ZIP. Sube su contenido al directorio publicado en GitHub Pages con `index.html` en la raíz. Para probarlo en escritorio, ejecuta `python3 -m http.server 8000` en esa carpeta y abre `http://localhost:8000/`.
+Descomprime y sube el contenido a la carpeta publicada en GitHub Pages, con `index.html` en la raíz. Para una prueba local, ejecuta `python3 -m http.server 8000` en esa carpeta y abre `http://localhost:8000/`. Abrir el HTML como archivo local impide usar el Worker.
 
-En Safari, abre la página por HTTPS y comprueba **Uso sin conexión · Listo** en el diagnóstico. Si la agregas a la pantalla de inicio, ábrela una vez con conexión desde su icono. Al actualizar, deja terminar la instalación y cierra todas las pestañas y la app antes de reabrir. El Service Worker reemplaza la caché de esta ruta al activarse.
+En Safari, abre el sitio por HTTPS y usa **Compartir → Agregar a inicio**. Abre el icono con conexión y espera a que el diagnóstico muestre **Uso sin conexión · Listo**. Para actualizar desde una versión anterior, deja terminar la descarga, cierra las pestañas del sitio y la app instalada y vuelve a abrirla. Cada publicación requiere una versión distinta en `sw.js`.
 
-## Cambios y límites
+## Primer recorrido
 
-- Se conserva una sola formación volumétrica con autosombra, erosión y dispersión. Las descargas ramificadas se generan en 3D. Un atlas de luz por descarga aproxima la absorción y la dispersión. El canal se atenúa según la nube que lo oculta y el historial temporal se corrige durante el destello.
-- Las gotas se forman al cruzar humedad del volumen, se fusionan, se deslizan y se evaporan individualmente. Sus normales desvían la imagen ya compuesta. Los reflejos fuera de campo son aproximados. La cobertura del diagnóstico es una estimación geométrica.
-- La asistencia de vuelo opera a pasos de 1/120 s y las alas se flexionan por separado. Los perfiles Performance, Balanced y Cinematic ajustan la carga gráfica. El diagnóstico mide la cadencia de fotogramas.
-- Las pruebas incluyeron OpenGL ES por software y eventos simulados de navegador, audio, caché y recuperación de contexto. Queda por evaluar el aspecto visual y el rendimiento sostenido en Safari del iPhone 14 Pro Max.
+- Toca el nombre de la nube para abrir **Atmósfera**. El panel recuerda la pestaña durante la sesión. **Explorar** confirma escenario, familia y semilla. El dado superior cambia solo la semilla activa. **Original V1** recupera el cúmulo 782531 con luz dorada.
+- En **Rayos**, la actividad empieza apagada. Los niveles 1 a 10 regulan los grupos de descargas. Bloom, alcance, grosor y longitud se ajustan por separado. **Reducir destellos** limita frecuencia, energía y simultaneidad incluso en el nivel 10.
+- **Orbit** permite girar con un dedo y desplazar y acercar con dos. **Sun** mueve el Sol o la Luna. **Fly** recorre la formación. En **Paper** arrastra para pilotar, suelta para estabilizar y toca el ojo para cambiar de vista. El panel mantiene el avión en posición.
+- **Vuelo** controla el viento. **Agua** regula la condensación al cruzar vapor y permite desactivar la humedad de la lente y el papel. Activa el sonido en **Audio**. **Genesis** permite acelerar el crecimiento y la disipación.
+
+## Técnica y límites
+
+- Hasta cuatro descargas comparten un atlas de iluminación. El límite baja a tres en Performance, dos con efectos reducidos y una con reducción de destellos. El resplandor eléctrico se procesa aparte del Sol y del historial temporal. Los truenos usan distancia a escala, retardo, panorama estéreo y hasta ocho voces.
+- La refracción usa la escena ya dibujada. Los reflejos fuera de campo, la neblina y el papel húmedo son aproximaciones. La cobertura es una estimación geométrica. Hay espacio para 1,024 gotas y un límite adaptativo de 640 para nuevas apariciones.
+- El lienzo usa la superficie disponible y los controles respetan las áreas seguras. iOS conserva el control de las zonas reservadas al sistema.
+- Pruebas locales con OpenGL ES por software, Chromium integrado y eventos simulados de interacción, audio, caché y recuperación gráfica. Al alternar entre una y dos salidas de color, la diferencia máxima observada en el fotograma posterior fue de 2 sobre 255 por canal. Variar solo la energía eléctrica no alteró ese fotograma.
+- Falta validar el aspecto, el borde inferior en modo instalado y el rendimiento sostenido en Safari de un iPhone 14 Pro Max.

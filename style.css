@@ -3,9 +3,8 @@
   font:500 15px/1.25 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;
   --x:clamp(14px,2.4vw,30px);
   --y:clamp(14px,2.8vh,28px);
-  --top:calc(env(safe-area-inset-top,0px) + var(--y));
-  --bottom:calc(env(safe-area-inset-bottom,0px) + var(--y));
   --control:44px;
+  --bottom:calc(env(safe-area-inset-bottom,0px) + var(--y));
   --warm:#ffd79c;
   color:#fff;
   background:#302930;
@@ -14,7 +13,17 @@
 }
 *{box-sizing:border-box;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
 [hidden]{display:none!important}
-html,body,main,#sky,#ui,#loading{position:fixed;margin:0;inset:0;width:100%;height:100%;overflow:hidden;overscroll-behavior:none}
+/* Sólo el escenario ocupa el viewport completo. El lienzo nunca resta las
+   áreas seguras. La interfaz conserva sus márgenes independientes. */
+html,body{margin:0;width:100%;height:100%;overflow:hidden;overscroll-behavior:none}
+body{min-height:var(--stage-h,100%)}
+main{position:absolute;top:0;left:0;width:100%;height:100vh;height:100dvh;
+  width:var(--stage-w,100%);height:var(--stage-h,100dvh);overflow:hidden;isolation:isolate}
+#sky,#ui,#loading{position:absolute;inset:0;margin:0;width:100%;height:100%;overscroll-behavior:none}
+#ui{--top:calc(env(safe-area-inset-top,0px) + var(--y));--bottom:calc(env(safe-area-inset-bottom,0px) + var(--y));
+  --left:calc(env(safe-area-inset-left,0px) + var(--x));--right:calc(env(safe-area-inset-right,0px) + var(--x));
+  height:var(--ui-h,100%);top:var(--ui-y,0px);bottom:auto}
+@media (display-mode:standalone){main{min-height:100lvh}}
 body{background:radial-gradient(ellipse at 64% 33%,#ebd7b0,#928173 48%,#4b4249)}
 #sky{display:block;touch-action:none;cursor:grab}
 #sky:active{cursor:grabbing}
@@ -123,7 +132,7 @@ noscript{position:absolute;inset:70% 10% 0;text-align:center}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 
 
-/* AERIS. La escena conserva todo el espacio disponible para gestos. */
+/* TEMPEST. La escena conserva todo el espacio disponible para gestos. */
 nav button{padding-inline:14px;gap:7px}
 .scene{text-align:left;border-radius:14px}
 .scene>span{display:block;max-width:110px}
@@ -139,26 +148,47 @@ nav button{padding-inline:14px;gap:7px}
 .flying .pop.glass{left:0;right:auto}
 .flying #toast{bottom:auto;top:calc(var(--top) + 65px)}
 #studio{
-  --pad:18px;position:absolute;display:block;overflow-y:auto;touch-action:pan-y;
-  overscroll-behavior:contain;bottom:calc(var(--bottom) + 68px);left:50%;
-  transform:translateX(-50%);padding:10px var(--pad) var(--pad);
-  width:min(380px,calc(100% - 28px));border-radius:26px;
+  --pad:17px;position:absolute;display:grid;align-items:stretch;
+  grid-template-columns:minmax(0,1fr) 44px;
+  grid-template-rows:auto auto auto minmax(0,1fr) auto;
+  grid-template-areas:"title close" "scenes scenes" "tabs tabs" "pages pages" "apply apply";
+  overflow:hidden;bottom:calc(var(--bottom) + 68px);
+  left:var(--left);right:var(--right);margin-left:auto;margin-right:auto;padding:8px var(--pad) var(--pad);
+  width:min(390px,calc(100% - var(--left) - var(--right)));border-radius:26px;
   max-height:calc(100% - var(--top) - var(--bottom) - 76px);
-  background:linear-gradient(147deg,#332d32f5,#1c1b23f7);
+  background:linear-gradient(149deg,#332d32f5,#1c1b23f7);
   box-shadow:0 14px 50px #25162340;
-  animation:appear .22s ease-out;font-size:14px;
+  animation:appear .2s ease-out;font-size:14px;
 }
-.sheetTitle,.actions,.row{display:flex;align-items:center}
-.sheetTitle{gap:12px;margin-bottom:9px}
+.sheetTitle,.row{display:flex;align-items:center}
+.sheetTitle{grid-area:title;gap:12px}
 .sheetTitle h1{font-weight:610;font-size:19px;letter-spacing:-.02em;margin:0}
-.sheetTitle span,#sceneTitle{color:var(--warm);font-size:10px;letter-spacing:.19em;font-weight:560}
-#close{margin-left:auto;margin-right:-10px}
-.scenarios{display:grid;grid-template-columns:.88fr 1.25fr 1fr;gap:6px;margin-bottom:10px}
-.scenarios button,.actions button{background:#ffffff0c;font-size:13px;border:1px solid #ffffff0d;border-radius:14px}
-.scenarios button{justify-content:center;padding:6px 1px;gap:3px;flex-direction:column;font-size:12px;min-height:58px}
+.sheetTitle span,#sceneTitle{color:var(--warm);font-size:10px;letter-spacing:.18em;font-weight:560}
+#close{grid-area:close;min-height:44px;align-self:center;margin-right:-7px;justify-self:end}
+.scenarios{grid-area:scenes;display:grid;grid-template-columns:.9fr 1.23fr 1fr;gap:6px;margin:5px 0 8px}
+.scenarios button,#apply{background:#ffffff0c;font-size:13px;border:1px solid #ffffff0d;border-radius:14px}
+.scenarios button{padding:6px 1px;gap:4px;flex-direction:column;font-size:12px;min-height:56px}
 .scenarios svg{width:18px;height:18px;color:#dcd2ca}
 .scenarios button[aria-pressed=true]{background:#ffcc8420;color:#ffe1b2;border-color:#ffda994d}
 .scenarios button[aria-pressed=true] svg{color:inherit}
+.tabs{grid-area:tabs;display:grid;grid-template-columns:repeat(6,minmax(0,1fr));border-bottom:1px solid #ffffff18}
+.tabs button{gap:5px;flex-direction:column;position:relative;min-width:0;height:56px;border-radius:10px;color:#d0c9cc;font-size:11.5px}
+.tabs button svg{height:18px;width:18px}
+.tabs [aria-selected=true]{color:var(--warm)}
+.tabs [aria-selected=true]::after{content:"";position:absolute;bottom:-1px;left:11%;right:11%;height:2px;border-radius:6px;background:var(--warm)}
+#pages{grid-area:pages;overflow-x:hidden;overflow-y:auto;min-height:0;overscroll-behavior:contain;scrollbar-width:thin}
+.page{padding:6px 0 0;animation:reveal .15s ease-out;min-width:0}
+@keyframes reveal{from{opacity:.28;transform:translateY(3px)}to{opacity:1;transform:translateY(0)}}
+#apply{grid-area:apply;margin-top:12px;min-height:44px;color:#241f24;background:#fff8ee;font-weight:610}
+.restore{color:var(--warm);gap:8px;min-height:44px;font-size:13px;padding:0 8px;margin-top:4px}
+.restore svg{width:16px;height:16px}
+#roll{color:var(--warm)}
+.slider{padding:9px 0 0;border-bottom:1px solid #ffffff14;min-width:0}
+.slider input[type=range]{cursor:pointer;display:block;width:100%;margin:0;accent-color:var(--warm);height:39px;touch-action:none}
+.slider input:disabled{opacity:.35;cursor:default}
+.slider output{font-size:13px}
+.row{min-width:0}
+.row:last-child,.slider:last-child{border-bottom:none}
 .row{gap:8px;justify-content:space-between;min-height:46px;border-bottom:1px solid #ffffff14;color:#e9e5e2}
 .row input,.row select{accent-color:var(--warm);margin:0;cursor:pointer}
 .row select,.row input[type=text]{
@@ -173,12 +203,8 @@ nav button{padding-inline:14px;gap:7px}
 .row input[type=checkbox]::before{content:"";display:block;border-radius:50%;background:white;width:18px;height:18px;transition:transform .17s}
 .row input[type=checkbox]:checked{background:var(--warm)}
 .row input[type=checkbox]:checked::before{transform:translateX(16px);background:#25202a}
-.row input[type=range]{width:43%;height:36px;touch-action:pan-y}
+
 #diceButton{color:var(--warm)}
-.sound{border:0}
-.actions{gap:9px;margin-top:10px}
-.actions button{flex:1}
-#apply{flex:1.4;color:#241f24;background:#fff8ee;font-weight:610}
 #loading.preparing{background:#251f2aa1;-webkit-backdrop-filter:blur(9px);backdrop-filter:blur(9px)}
 #loading.ready{backdrop-filter:none;-webkit-backdrop-filter:none}
 #loading.failed .progress{display:none}
@@ -201,11 +227,10 @@ nav button{padding-inline:14px;gap:7px}
   #quality{min-width:48px}
   nav button{padding-inline:7px;gap:4px;font-size:12px}
   nav svg{width:17px;height:17px}
-  #studio{--pad:14px}
+  #studio{--pad:12px}
   .scenarios button{font-size:11px}
 }
 @media(orientation:landscape) and (max-height:550px){
-  #studio{bottom:var(--bottom);max-height:calc(100% - var(--top) - var(--bottom))}
   nav button{padding-inline:10px;font-size:13px}
 }
 @media(orientation:landscape) and (max-width:817px){
@@ -223,12 +248,12 @@ nav button{padding-inline:14px;gap:7px}
 
 /* El input nativo conserva los once pasos, el teclado y VoiceOver.
    La perilla visual recorre exactamente la misma distancia útil. */
-.electric{padding-top:14px;border-bottom:1px solid #ffffff14}
+
 .activityTitle{display:flex;align-items:center;justify-content:space-between;gap:6px}
 .activityTitle output{color:var(--warm);font-variant-numeric:tabular-nums;font-size:13px}
-#magnet{--tick:0;position:relative;height:45px}
+#magnet{--tick:0;position:relative;height:39px}
 .ticks,#activity{display:block;position:absolute;inset:0;margin:auto}
-#activity{appearance:none;-webkit-appearance:none;background:transparent;opacity:0;width:100%;height:100%;margin:0;touch-action:none;cursor:pointer}
+#magnet #activity{appearance:none;-webkit-appearance:none;background:transparent;opacity:0;width:100%;height:100%;margin:0;touch-action:none;cursor:pointer}
 #activity::-webkit-slider-thumb{appearance:none;-webkit-appearance:none;width:22px;height:30px}
 #activity::-moz-range-thumb{width:22px;height:30px;border:0}
 #magnet:focus-within{outline:1px solid #ffd79c80;border-radius:12px}
@@ -252,3 +277,79 @@ nav button{padding-inline:14px;gap:7px}
   nav button{padding-inline:0;gap:0}
 }
 @media(orientation:landscape) and (max-width:470px){nav{left:27%}}
+
+/* Con poca altura, cabecera y acción comparten fila. Las pestañas
+   quedan fuera del único contenedor que puede desplazarse. */
+@media (orientation:landscape) and (max-height:600px){
+  #studio{--pad:14px;bottom:var(--bottom);max-height:calc(100% - var(--top) - var(--bottom));
+    width:min(714px,calc(100% - var(--left) - var(--right)));padding:8px var(--pad) 10px;
+    border-radius:22px;font-size:13px;column-gap:10px;
+    grid-template-areas:"title scenes apply close" "tabs tabs tabs tabs" "pages pages pages pages";
+    grid-template-columns:auto minmax(0,1fr) 96px 40px;grid-template-rows:auto auto minmax(0,1fr)}
+  .sheetTitle span{display:none}
+  .sheetTitle h1{font-size:16px}
+  .scenarios{margin:0;gap:4px}
+  .scenarios button{min-height:42px;flex-direction:row;font-size:12px;padding:4px}
+  .scenarios svg{width:16px;height:16px}
+  #apply{min-height:42px;align-self:center;margin:0}
+  .tabs button{height:48px;flex-direction:row;gap:6px;font-size:12px}
+  .tabs button svg{width:17px;height:17px}
+  .page{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:24px;align-items:center;padding-top:5px}
+  .page .row{min-height:50px;border:0}
+  .page .slider{padding-top:6px}
+  .page .slider input[type=range],#magnet{height:36px}
+  .page .restore{justify-self:start}
+  .page select{font-size:15px}
+  #ui.open .bottom{visibility:hidden}
+  .pop.glass{scrollbar-width:thin}
+  #metrics{padding:10px 14px;font-size:11.5px}
+  #metrics div{margin-bottom:4px}
+  #metrics .numbers{padding-bottom:6px;margin:6px 0}
+}
+@media (orientation:landscape) and (max-height:600px) and (max-width:739px){
+  #studio{grid-template-areas:"scenes apply close" "tabs tabs tabs" "pages pages pages";
+    grid-template-columns:minmax(0,1fr) 86px 38px;column-gap:7px}
+  #studio .sheetTitle{display:none}
+  .scenarios svg{display:none}
+  .page{column-gap:15px}
+}
+@media (orientation:landscape) and (max-height:600px) and (max-width:595px){
+  .tabs button{flex-direction:column;gap:2px;font-size:11px}
+  .scenarios button{font-size:11px}
+  .activityTitle{font-size:12px}
+  .activityTitle output{font-size:11px}
+}
+@media (orientation:landscape) and (max-height:340px){
+  #studio{padding-top:5px;padding-bottom:6px}
+  .tabs button{height:44px}
+  .page{padding-top:2px}
+  .page .slider{padding-top:3px}
+}
+@media (orientation:portrait) and (max-height:865px){
+  .page .slider{padding-top:6px}
+}
+@media (orientation:portrait) and (max-height:765px){
+  #studio{padding-top:5px;padding-bottom:11px;bottom:calc(var(--bottom) + 61px);max-height:calc(100% - var(--top) - var(--bottom) - 64px)}
+  .scenarios{margin:2px 0 5px}
+  .scenarios button{min-height:44px;gap:3px;padding-block:4px}
+  #apply{margin-top:7px}
+  .tabs button{height:48px;gap:3px}
+  .page .slider{padding-top:4px}
+  .page .slider input[type=range],#magnet{height:33px}
+  .row{min-height:44px}
+}
+@media(max-width:355px){
+  .tabs button{font-size:10.5px}
+  .activityTitle, .activityTitle output{font-size:12px}
+}
+#ui.typing{--bottom:6px;--top:6px}
+#ui.typing .bottom,#ui.typing header,#ui.typing nav{visibility:hidden}
+#ui.typing #studio{bottom:var(--bottom);max-height:calc(100% - 12px)}
+#ui.typing .scenarios,#ui.typing .tabs,#ui.typing .page.cloud>:not(.seed){display:none}
+#ui.typing .page.cloud{display:block}
+#ui.typing .page.cloud .seed{border-bottom:none}
+#ui.typing #pages{min-height:46px}
+@media (orientation:landscape){
+  #ui.typing #studio{grid-template-areas:"pages apply close";grid-template-columns:minmax(0,1fr) 84px 40px;grid-template-rows:auto}
+  #ui.typing .sheetTitle{display:none}
+}

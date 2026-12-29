@@ -13,23 +13,28 @@ precision highp float;
 precision highp sampler3D;
 precision highp sampler2D;
 in vec2 uv;
-out vec4 frag;
+layout(location=0) out vec4 frag;
 
 uniform sampler3D uField, uNoise;
 uniform vec3 uSun;
 uniform vec2 uLife;
+uniform vec4 uEvolution;
 // Cizalladura y ascenso dentro del mismo campo, compartidos por el atlas
 // de sombra, los rayos de cámara y la consulta de humedad en CPU.
 vec3 evolving(vec3 p){
     if(uLife.x>=1.)return p;
     float k=1.-uLife.x;
-    p.x-=k*(.11+.26*uLife.y)*p.y;
-    p.y+=k*(.19+.083*p.y-.093*cos(p.x*3.+p.z+uLife.y*2.));
+    vec4 g=uEvolution;
+    p.x-=k*(.11+.26*uLife.y)*p.y*g.z;
+    p.z+=.084*g.w*g.z*sin(2.3*p.x+p.y+g.x);
+    p.y+=k*(.19+.083*p.y-.093*cos(p.x*3.+p.z+uLife.y*2.))
+        +g.w*(.14*sin(p.x*2.7-p.z*1.84+g.x)+.058*sin(4.1*p.z+2.6*p.y+g.y));
     return p;
 }
 float evaporation(vec3 p){
     if(uLife.x>=1.)return 0.;
-    return (1.-uLife.x)*(.796+.089*p.y+.077*sin(2.61*p.x+p.z+uLife.y*4.));
+    return (1.-uLife.x)*(.796+.089*p.y+.077*sin(2.61*p.x+p.z+uLife.y*4.))
+        +uEvolution.w*(.135*sin(p.x*2.57-p.z*1.81+uEvolution.x)+.053*cos(p.y*5.4+p.z*4.2-uEvolution.y));
 }
 uniform vec4 uAtlas; // ancho y alto por corte, columnas y filas
 const vec3 box = vec3(3.5, 2.25, 2.0);
@@ -83,6 +88,7 @@ void main() {
 export const charge = header + fieldFragment;
 
 export const volume = header + `
+layout(location=1) out vec4 transientLight;
 uniform sampler2D uShadow, uHistory;
 uniform float uTime, uFrame, uHistoryWeight, uStep;
 uniform vec2 uFov, uSize;
@@ -175,12 +181,16 @@ void main() {
     // Integramos hasta esa distancia con las mismas muestras que la nube.
     float T=1., weightedDepth=0.;
     float arcDistance=-1., transmission=1.;
-    vec2 emission=vec2(0.);
+    vec3 electric=vec3(0.),emission=vec3(0.);
     if(uChannel){
         vec4 stroke=texelFetch(uDischarge,ivec2(gl_FragCoord.xy),0);
-        if(stroke.b+stroke.a>0.){
+        if(stroke.b>0.){
             arcDistance=64.*(stroke.r+stroke.g/255.);
-            emission=stroke.ba*stroke.ba*vec2(1.6,2.);
+            float label=floor(stroke.a*255.+.5);
+            int id=min(3,int(label/64.));
+            float core=mod(label,64.)/63.;
+            vec3 tint=mix(15.6*uHues[id].rgb,vec3(15.6,16.7,19.),core);
+            emission=tint*(uHeads[id].w*stroke.b*stroke.b/.48);
         }
     }
     vec3 radiance=vec3(0.);
@@ -232,7 +242,8 @@ void main() {
                 // La base fina recibe luz reflejada desde las capas inferiores.
                 float baseLight=1.-smoothstep(-1.38,-1.12,p.y);
                 ambient+=baseLight*baseLight*solar*(.12+.53*back)*(.36+.64*s.g);
-                vec3 source=ambient*uFill+solar*brightness*(1.03-.32*back)+flash(world);
+                vec3 source=ambient*uFill+solar*brightness*(1.03-.32*back);
+                if(uSlots>0)electric+=w*flash(world);
                 radiance+=w*source;
                 weightedDepth+=w*t;
                 if(arcDistance>t){
@@ -258,11 +269,15 @@ void main() {
         color+=sunColor*air*mix(.92,.56,T)*lit;
         color*=1.-air*(1.-lit)*mix(.18,.93,T);
     }
+    if(uSlots>0){
+        electric*=1.-haze*(1.-T);
+        electric+=veiling(rd,T,meanDist);
+    }
     if(arcDistance>0.){
         // Si la marcha terminó por opacidad antes del canal no queda núcleo.
         if(t<arcDistance && T<.004)transmission=0.;
         float visible=transmission*smoothstep(.003,.047,transmission);
-        color+=visible*uBolt.w*(emission.x*vec3(15.6,16.7,19.)+emission.y*1.95*uElectricTint);
+        electric+=visible*emission;
     }
     vec3 code=encode(max(vec3(0.),color*uExposure));
     // Reproyección del centro óptico y rechazo de desoclusiones.
@@ -275,11 +290,9 @@ void main() {
     float weight=uHistoryWeight*valid*(1.-smoothstep(.003,.04,reproj));
     vec3 delta=abs(hist.rgb-code);
     weight*=1.-.72*smoothstep(.134,.41,max(delta.x,max(delta.y,delta.z)));
-    if(uBolt.w>0.){
-        float change=max(delta.x,max(delta.y,delta.z));
-        weight*=1.-smoothstep(.009,.08,change);
-        if(arcDistance>0.)weight=0.;
-    }
+    // Sólo el primer destino se reproyecta. Una descarga no deja energía
+    // en la historia de la nube, ni siquiera al apagarse entre dos cuadros.
+    transientLight=uSlots>0?vec4(encode(electric*uExposure),1.):vec4(0.);
     frag=vec4(mix(code,hist.rgb,weight),depth);
 }`;
 
@@ -294,7 +307,25 @@ void main(){
     frag=vec4(c*.25,1.);
 }`;
 
+// Filtro independiente en espacio lineal. El primer nivel recupera
+// núcleos de menos de un píxel sin incluir las altas luces del Sol.
+export const electricGlow=header+`
+uniform sampler2D uScene;
+uniform vec2 uDelta;
+uniform float uStride;
+void main(){
+    vec3 sum=vec3(0.);
+    for(int y=0;y<3;y++)for(int x=0;x<3;x++){
+        vec2 offset=(vec2(x,y)-1.)*uDelta*uStride;
+        vec3 rgb=decode(texture(uScene,uv+offset).rgb);
+        sum+=rgb*smoothstep(.008,.36,max(rgb.b,max(rgb.r,rgb.g)));
+    }
+    frag=vec4(encode(sum/9.),1.);
+}`;
+
 export const finish = header + `
+uniform sampler2D uTransient,uLocalGlow,uFarGlow;
+uniform float uElectricBloom;
 uniform sampler2D uScene, uGlow, uWide;
 uniform vec2 uSize;
 uniform float uSharp;
@@ -307,6 +338,12 @@ void main(){
     vec3 c=decode(clamp(center+detail,.0,.999));
     vec3 g=decode(texture(uGlow,uv).rgb), w=decode(texture(uWide,uv).rgb);
     c+=.047*max(g-.49,0.)+.047*max(w-.46,0.);
+    if(uElectricBloom>0.){
+        vec3 bolt=decode(texture(uTransient,uv).rgb);
+        vec3 nearLight=decode(texture(uLocalGlow,uv).rgb);
+        vec3 farLight=decode(texture(uFarGlow,uv).rgb);
+        c+=bolt+uElectricBloom*(.118*nearLight+.092*farLight);
+    }
     // Curva fílmica con hombro suave y negros ligeramente levantados.
     vec2 q=uv-.5;
     c*=1.13*(1.-.33*dot(q,q));

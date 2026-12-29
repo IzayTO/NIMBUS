@@ -4,10 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1,user-scalable=no">
   <meta name="theme-color" content="#2a2428">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Nimbus">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="description" content="Explora nubes volumétricas y atraviesa el cielo en un avión de papel.">
-  <title>NIMBUS LAB · AERIS — Storm Refinement</title>
+  <title>NIMBUS LAB · TEMPEST</title>
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="apple-touch-icon" href="./icon-192.png">
   <link rel="icon" type="image/png" href="./icon-192.png">
@@ -39,6 +41,8 @@
       <symbol id="play" viewBox="0 0 24 24"><path d="m7 4 12 8-12 8Z" fill="currentColor"/></symbol>
       <symbol id="reset" viewBox="0 0 24 24"><path d="M3.6 9a8.6 8.6 0 1 1 1.1 8.1M3.6 3.7V9H9"/></symbol>
       <symbol id="hide" viewBox="0 0 24 24"><path d="M3 9V4h5m8 0h5v5m0 6v5h-5m-8 0H3v-5"/></symbol>
+      <symbol id="drop" viewBox="0 0 24 24"><path d="M12 2C10 6 5 10 5 14a7 7 0 1 0 14 0C19 10 14 6 12 2Z"/><path d="M8.5 14a3.6 3.6 0 0 0 3.5 3.6"/></symbol>
+      <symbol id="speaker" viewBox="0 0 24 24"><path d="M3 9h4l5-5v16l-5-5H3zM16 8c2 1.8 2 6.2 0 8M19 5c4 3.5 4 10.5 0 14"/></symbol>
       <symbol id="layers" viewBox="0 0 24 24"><path d="m2 7 10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5"/></symbol>
       <symbol id="pulse" viewBox="0 0 24 24"><path d="M1.5 12h5l3.7-9 4.4 18 3.1-9h4.8"/></symbol>
       <symbol id="arrow" viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></symbol>
@@ -47,7 +51,7 @@
       </symbol>
     </defs>
   </svg>
-  <main>
+  <main id="stage">
     <canvas id="sky" width="1" height="1" aria-label="Cúmulo volumétrico interactivo. Arrastra para mover la cámara o la luz."></canvas>
     <div id="ui">
       <header>
@@ -73,6 +77,7 @@
           <div>Muestras por rayo <span id="samples">—</span></div>
           <div>Volúmenes activos <span id="volumes">1</span></div>
           <div>Calidad adaptativa <span id="adaptive">—</span></div>
+          <div>Descargas activas <span id="arcs">0</span></div>
           <div id="waterRow" hidden>Gotas · cobertura <span id="water">—</span></div>
           <div>Uso sin conexión <span id="cacheState">Preparando…</span></div>
         </section>
@@ -95,35 +100,80 @@
         </footer>
       </div>
       <section id="studio" aria-label="Atmósfera" class="glass" hidden>
-        <div class="sheetTitle"><h1>Atmósfera</h1><span>AERIS</span><button id="close" aria-label="Cerrar"><svg><use href="#cross"/></svg></button></div>
+        <div class="sheetTitle"><h1>Atmósfera</h1><span>TEMPEST</span></div>
+        <button id="close" aria-label="Cerrar"><svg><use href="#cross"/></svg></button>
         <div class="scenarios" role="group" aria-label="Escenario">
           <button data-scene="studio"><svg><use href="#mark"/></svg>Nube</button>
           <button data-scene="storm"><svg><use href="#bolt"/></svg>Thunderhead</button>
           <button data-scene="genesis"><svg><use href="#gen"/></svg>Genesis</button>
         </div>
-        <label class="row">Formación<select id="family"></select></label>
-        <div class="row"><label for="seed">Semilla</label><input type="text" inputmode="numeric" maxlength="10" id="seed" autocomplete="off"></div>
-        <label class="row">Luz<select id="light"></select></label>
-        <label class="row" id="speedRow" hidden>Evolución<select id="rate"><option value="0.25">0.25 ×</option><option value="0.5">0.5 ×</option><option value="1">1 ×</option><option value="2">2 ×</option><option value="4">4 ×</option></select></label>
-        <div class="electric">
-          <div class="activityTitle"><label for="activity">Relámpagos</label>
-            <output id="level" for="activity">0 · Apagado</output>
+        <div class="tabs" role="tablist" aria-label="Ajustes de atmósfera">
+          <button id="tab-cloud" role="tab" aria-controls="page-cloud" aria-selected="true" tabindex="0"><svg aria-hidden="true"><use href="#layers"/></svg>Nube</button>
+          <button id="tab-light" role="tab" aria-controls="page-light" aria-selected="false" tabindex="-1"><svg aria-hidden="true"><use href="#sun"/></svg>Luz</button>
+          <button id="tab-electric" role="tab" aria-controls="page-electric" aria-selected="false" tabindex="-1"><svg aria-hidden="true"><use href="#bolt"/></svg>Rayos</button>
+          <button id="tab-flight" role="tab" aria-controls="page-flight" aria-selected="false" tabindex="-1"><svg aria-hidden="true"><use href="#paper"/></svg>Vuelo</button>
+          <button id="tab-water" role="tab" aria-controls="page-water" aria-selected="false" tabindex="-1"><svg aria-hidden="true"><use href="#drop"/></svg>Agua</button>
+          <button id="tab-audio" role="tab" aria-controls="page-audio" aria-selected="false" tabindex="-1"><svg aria-hidden="true"><use href="#speaker"/></svg>Audio</button>
+        </div>
+        <div id="pages">
+          <div class="page cloud" id="page-cloud" role="tabpanel" aria-labelledby="tab-cloud">
+            <label class="row">Formación<select id="family"></select></label>
+            <div class="row seed"><label for="seed">Semilla</label><input type="text" inputmode="numeric" enterkeyhint="done" maxlength="10" id="seed" autocomplete="off"><button id="roll" title="Proponer otra semilla" aria-label="Proponer otra semilla"><svg><use href="#dice"/></svg></button></div>
+            <label class="row" id="speedRow" hidden>Evolución<select id="rate"><option value="0.25">0.25 ×</option><option value="0.5">0.5 ×</option><option value="1">1 ×</option><option value="2">2 ×</option><option value="4">4 ×</option></select></label>
+            <button class="restore" id="v1"><svg><use href="#reset"/></svg>Original V1</button>
           </div>
-          <div id="magnet">
-            <div class="ticks" aria-hidden="true"><span></span></div>
-            <input type="range" min="0" max="10" step="1" value="0" id="activity">
+          <div class="page light" id="page-light" role="tabpanel" aria-labelledby="tab-light" hidden>
+            <label class="row">Iluminación<select id="light"></select></label>
+            <label class="row">Óptica atmosférica<input type="checkbox" id="optics" checked></label>
+          </div>
+          <div class="page electric" id="page-electric" role="tabpanel" aria-labelledby="tab-electric" hidden>
+            <div class="slider">
+              <div class="activityTitle"><label for="activity">Actividad</label><output id="level" for="activity">0 · Apagado</output></div>
+              <div id="magnet">
+                <div class="ticks" aria-hidden="true"><span></span></div>
+                <input type="range" min="0" max="10" step="1" value="0" id="activity">
+              </div>
+            </div>
+            <div class="slider"><div class="activityTitle"><label for="bloom">Bloom eléctrico</label><output id="bloomValue" for="bloom"></output></div>
+              <input type="range" min="0.5" max="2.5" step="0.05" value="1" id="bloom">
+            </div>
+            <div class="slider"><div class="activityTitle"><label for="reach">Alcance lumínico</label><output id="reachValue" for="reach"></output></div>
+              <input type="range" min="0.75" max="2" step="0.05" value="1" id="reach">
+            </div>
+            <div class="slider"><div class="activityTitle"><label for="thickness">Grosor eléctrico</label><output id="thicknessValue" for="thickness"></output></div>
+              <input type="range" min="0.75" max="1.65" step="0.05" value="1" id="thickness">
+            </div>
+            <div class="slider"><div class="activityTitle"><label for="length">Longitud de descarga</label><output id="lengthValue" for="length"></output></div>
+              <input type="range" min="0.75" max="1.5" step="0.05" value="1" id="length">
+            </div>
+            <label class="row">Reducir destellos<input type="checkbox" id="reduced"></label>
+          </div>
+          <div class="page flight" id="page-flight" role="tabpanel" aria-labelledby="tab-flight" hidden>
+            <div class="slider"><div class="activityTitle"><label for="wind">Intensidad del viento</label><output id="windValue" for="wind"></output></div>
+              <input type="range" min="0" max="200" step="5" value="100" id="wind">
+            </div>
+            <label class="row" id="viewRow" hidden>Vista de Paper<select id="perspective"><option value="0">Primera persona</option><option value="1">Tercera persona</option></select></label>
+          </div>
+          <div class="page water" id="page-water" role="tabpanel" aria-labelledby="tab-water" hidden>
+            <label class="row">Humedad en lente y papel<input type="checkbox" id="waterEnabled" checked></label>
+            <div class="slider"><div class="activityTitle"><label for="condensation">Condensación</label><output id="condensationValue" for="condensation"></output></div>
+              <input type="range" min="0" max="200" step="5" value="100" id="condensation">
+            </div>
+          </div>
+          <div class="page audio" id="page-audio" role="tabpanel" aria-labelledby="tab-audio" hidden>
+            <label class="row">Sonido ambiental<input type="checkbox" id="sound"></label>
+            <div class="slider"><div class="activityTitle"><label for="volume">Volumen</label><output id="volumeValue" for="volume"></output></div>
+              <input type="range" min="0" max="100" step="1" value="42" id="volume">
+            </div>
           </div>
         </div>
-        <label class="row">Reducir destellos<input type="checkbox" id="reduced"></label>
-        <label class="row">Óptica atmosférica<input type="checkbox" id="optics" checked></label>
-        <div class="row sound"><label for="sound">Sonido</label><input type="range" id="volume" min="0" max="100" value="42" aria-label="Volumen"><input type="checkbox" id="sound"></div>
-        <div class="actions"><button id="v1">Original V1</button><button id="apply">Explorar</button></div>
+        <button id="apply">Explorar</button>
       </section>
     </div>
     <div id="toast" role="status" hidden></div>
     <div id="loading" role="status">
       <svg><use href="#mark"/></svg>
-      <strong id="sceneTitle">NIMBUS LAB · AERIS</strong>
+      <strong id="sceneTitle">NIMBUS LAB · TEMPEST</strong>
       <div class="progress"></div>
       <span id="status">Formando la nube…</span>
       <button id="retry" hidden>Reintentar</button>

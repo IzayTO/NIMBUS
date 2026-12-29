@@ -1,7 +1,6 @@
 // Funciones GLSL para las condiciones ópticas.
 export const atmosphere=`
 uniform vec3 uKey, uFill, uHorizon, uZenith, uLower, uDrift;
-uniform vec4 uBolt;
 uniform int uLight;
 uniform float uExposure;
 uniform bool uOptics, uIce, uStorm;

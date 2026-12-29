@@ -45,7 +45,7 @@ export class Glider {
     this.turn=this.pull=this.leftRate=this.rightRate=0;
     this.acc=this.follow=this.targetView=this.clock=0;
     this.camPitch=this.camBank=this.trailYaw=0;
-    this.moist=0;this.sun=1;this.active=true;
+    this.wetness=this.moist=0;this.sun=1;this.active=true;
     this.release();
   }
   release(){this.stickX=this.stickY=0;this.keys.clear()}
@@ -83,8 +83,8 @@ export class Glider {
     inputY=inputY*(1-Math.max(upAssist,downAssist))+.64*(upAssist-downAssist);
     this.turn=damp(this.turn,inputX,11.7,H);
     this.pull=damp(this.pull,inputY,10.2,H);
-    const w=air.wind(s.x,s.y,s.z,air.time-this.acc+H,this.wind);
-    const gust=w[1]-.018;
+    const w=air.wind(s.x,s.y,s.z,air.time-this.acc+H,this.wind,this.moist);
+    const gust=w[1]-.018*air.windGain;
     const bankTarget=.76*this.turn+.25*w[0]+.08*gust;
     this.rollVelocity+=(72*(bankTarget-s.bank)-14.4*this.rollVelocity)*H;
     s.bank=clamp(s.bank+this.rollVelocity*H,-.9,.9);
@@ -127,11 +127,11 @@ export class Glider {
 
     // Dos resortes amortiguados, con velocidad local y gradiente transversal.
     for(let side=-1;side<=1;side+=2){
-      const tip=air.wind(s.x+side*.27*cos(s.yaw),s.y-.08*side*sin(s.bank),s.z+side*.27*sin(s.yaw),air.time,this.tip);
+      const tip=air.wind(s.x+side*.27*cos(s.yaw),s.y-.08*side*sin(s.bank),s.z+side*.27*sin(s.yaw),air.time,this.tip,this.moist);
       const k=side<0?'left':'right', r=side<0?'leftRate':'rightRate';
       const pulse=air.windSample(s.x*.38+side*.104,s.y*.31+this.clock*.29,s.z*.26+this.clock*.63,2)-.5;
       const pressure=.036*lift+.042*v*v+.154*tip[1]+side*(.012*this.rollVelocity+.063*tip[0])+.021*this.pitchVelocity;
-      const target=clamp(pressure+pulse*(.016+.036*v+.093*abs(gust)+.05*stall),-.051,.112);
+      const target=clamp(pressure+pulse*air.windGain*(.016+.036*v+.093*abs(gust)+.05*stall),-.051,.112);
       this[r]+=H*(340*(target-s[k])-13*this[r]);
       s[k]+=H*this[r];
     }
@@ -169,7 +169,11 @@ export class Glider {
       camera.eye[i]=pos+.076*(o[0]*this.axes[i]+o[1]*this.axes[i+3]+o[2]*this.axes[i+6]);
     }
     const humidity=.6*air.moisture(...camera.eye)+.4*air.moisture(p.x,p.y,p.z);
+    this.inVapor=humidity>.009;
     this.moist=damp(this.moist,humidity,6,dt);
+    if(!air.settings.water)this.wetness=0;
+    else if(playing)this.wetness=damp(this.wetness,this.moist,
+      this.moist>this.wetness?.89:.098+.13*this.sun+.11*this.v,dt);
     this.sun=damp(this.sun,air.sunlight(p.x,p.y,p.z,camera.sun),8,dt);
     camera.moving=playing||this.follow!==this.targetView;
     return camera.moving;

@@ -5,7 +5,8 @@ import {Air,defaults,familyNames,lights} from './air.js';
 import {Glider} from './flight.js';
 import {Lens} from './water.js';
 import {Soundscape} from './audio.js';
-import {environmentMenu,titles} from './settings.js';
+import {environmentMenu,titles,nextSeed} from './settings.js';
+import {watchViewport} from './viewport.js';
 
 const $ = id=>document.getElementById(id);
 const canvas=$('sky'), ui=$('ui'), loader=$('loading');
@@ -13,7 +14,7 @@ const modeButtons=[...document.querySelectorAll('[data-mode]')];
 const profileButtons=[...document.querySelectorAll('[data-profile]')];
 const camera=new Camera(), plane=new Glider(), lens=new Lens(), sound=new Soundscape();
 let settings=defaults(), air, busy=false, lite=false;
-let dismissTimer=0, lastPulse=-Infinity;
+let dismissTimer=0, lastPulse=-Infinity, nextGuard=0;
 settings.reduced=!!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 let gl, renderer, data, lost=false, playing=true, quality=1, request=0;
 let last=0, idleFrames=0, toastTimer;
@@ -77,7 +78,8 @@ function diagnostic(){
   $('adaptive').textContent=(lite?'Efectos reducidos':'Completa')+' · '+pct+'%';
   $('volumes').textContent='1';
   $('waterRow').hidden=!plane.active;
-  $('water').textContent=lens.count+' · '+(lens.cover*100).toFixed(1)+'%';
+  $('arcs').textContent=String(air?.electric.active||0);
+  $('water').textContent=lens.beads+' · '+(lens.cover*100).toFixed(1)+'%';
 }
 function adapt(now,ms){
   // Medimos la cadencia de fotogramas entregados, no el tiempo de envío a GL.
@@ -89,7 +91,7 @@ function adapt(now,ms){
   $('fps').textContent=fps.toFixed(1)+' FPS';
   $('ms').textContent=(elapsed/frames).toFixed(1)+' ms';
   frames=elapsed=0;
-  if(!playing || now<cooldown || now-lastPulse<540 || camera.sunMoving || !$('studio').hidden)return;
+  if(!playing || now<cooldown || now-lastPulse<460 || camera.sunMoving || !$('studio').hidden)return;
   slow=fps<cfg.target*.86 ? slow+1 : 0;
   fast=fps>Math.min(57,cfg.target*1.29) ? fast+1 : 0;
   // Umbral y persistencia asimétricos. Una subida cuesta más que una bajada.
@@ -125,15 +127,21 @@ function frame(now){
     }
     if(resizeNeeded)fit();
     const dt=Math.min(.075,delta/1000);
+    // El panel mantiene el avión en posición. Los controles eléctricos
+    // y ópticos siguen produciendo una vista previa en la misma escena.
     const running=playing&&(!plane.active||$('studio').hidden);
-    if(running)air.advance(dt);
-    if(air.bolt[3]>.002)lastPulse=now;
+    const previous=air.electric.active;
+    if(playing)air.advance(dt,lite?2:quality===0?3:4);
+    if(wantStats&&previous!==air.electric.active)$('arcs').textContent=String(air.electric.active);
+    if(playing&&air.electric.sounds&&now>nextGuard){
+      lastPulse=now;nextGuard=now+2600;
+    }
     camera.update(dt,aspect,running);
     if(plane.active){
       plane.update(dt,aspect,camera,air,running);
-      if(running)lens.advance(dt,plane,air,aspect,lite);
+      if(playing)lens.advance(dt,plane,air,aspect,lite);
     }
-    if(running&&sound.enabled){
+    if(playing&&sound.enabled){
       try{sound.update(air,plane,camera);}
       catch(e){
         console.warn('Audio',e);
@@ -154,7 +162,7 @@ function frame(now){
       clearTimeout(dismissTimer);
       dismissTimer=setTimeout(()=>{if(ready&&!lost&&!busy)loader.hidden=true;},550);
     }
-    if(camera.moving || sunInMotion || running)idleFrames=0;
+    if(camera.moving || sunInMotion || playing)idleFrames=0;
     else idleFrames++;
     if(idleFrames<18) schedule();
     else {
@@ -164,15 +172,22 @@ function frame(now){
   }catch(e){if(!lost && !gl.isContextLost())fail(e);}
 }
 
-function adjustElectric(activity,reduced){
-  if(!ready||busy||lost)return;
-  if(!activity)sound.stopThunder();
-  settings.activity=activity;
-  settings.reduced=reduced;
-  air.electric.tune(air);
-  wake();
+function adjust(id,value){
+  if(!ready||busy||lost||settings[id]===value)return;
+  settings[id]=value;
+  if(id==='light'){setLight(false);labels();renderer.reset();}
+  if(id==='optics')renderer.reset();
+  if((id==='activity'&&!value)||(id==='reduced'&&value))sound.stopThunder();
+  if(id==='activity'||id==='reduced'||id==='length')air.electric.tune(air);
+  if(!settings.water||settings.condensation===0)lens.clear();
+  if(!settings.water)plane.wetness=0;
+  diagnostic();wake();
 }
-const toggleEnvironment=environmentMenu(sound,()=>settings,applySettings,()=>{showPanels();wake()},message,adjustElectric);
+const toggleEnvironment=environmentMenu(sound,()=>settings,applySettings,()=>{showPanels();wake()},message,adjust,{
+  get active(){return plane.active;},
+  get external(){return plane.targetView===1;},
+  toggle:changeView
+});
 function showPanels(menu=false,studio=false){
   const wasOpen=!$('studio').hidden;
   toggleEnvironment(studio);
@@ -278,6 +293,7 @@ async function applySettings(next,home=false){
   const mode=home?'orbit':camera.mode;
   const wasExternal=plane.active&&plane.targetView;
   showPanels();
+  if(!generate&&!restart&&previousLight===next.light){wake();return;}
   clearInput();plane.release();sound.quiet();
   try{
     if(generate){
@@ -323,14 +339,14 @@ async function applySettings(next,home=false){
 // borradores del panel ni relanza el avión al cambiar únicamente la semilla.
 $('diceButton').onclick=()=>{
   if(!ready||busy||lost)return;
-  const number=(settings.number+1+Math.floor(Math.random()*4294967295))>>>0;
+  const number=nextSeed(settings.number);
   return applySettings({...settings,number});
 };
 $('scene').onclick=()=>{
   if(!ready||busy)return;
   const opening=$('studio').hidden;
   showPanels(false,opening);
-  if(opening){clearInput();plane.release();if(plane.active)sound.quiet();}
+  if(opening){clearInput();plane.release();}
 };
 $('view').onclick=changeView;
 for (const b of modeButtons)b.onclick=()=>chooseMode(b.dataset.mode);
@@ -342,7 +358,11 @@ $('quality').onclick=()=>showPanels($('qualities').hidden);
 $('stats').onclick=()=>{wantStats=$('metrics').hidden;showPanels();};
 
 const clearInput=gestures(canvas,camera,{
-  begin:()=>{showPanels();},
+  begin:()=>{
+    // El gesto que cierra un panel no se transfiere a la cámara.
+    if(!$('studio').hidden||!$('qualities').hidden){showPanels();return false;}
+    return ready&&!busy&&!lost;
+  },
   stick:(x,y)=>plane.stick(x,y),
   tap:()=>{if(ui.classList.contains('gone'))hide(false);},
   wake
@@ -369,8 +389,7 @@ function invalidate(){
   resetTimings();
   wake();
 }
-window.addEventListener('resize',invalidate);
-window.visualViewport?.addEventListener('resize',invalidate);
+watchViewport(invalidate);
 window.addEventListener('pageshow',invalidate);
 document.addEventListener('visibilitychange',()=>{
   if(document.hidden){
@@ -385,7 +404,7 @@ canvas.addEventListener('webglcontextlost',e=>{
   renderer=null; pendingSync=null;
   loader.hidden=false;
   loader.classList.remove('ready');
-  $('sceneTitle').textContent='NIMBUS LAB · AERIS';
+  $('sceneTitle').textContent='NIMBUS LAB · TEMPEST';
   $('status').textContent='Recuperando el renderizador…';
   clearInput();
   setTimeout(()=>{if(lost)$('retry').hidden=false;},5500);

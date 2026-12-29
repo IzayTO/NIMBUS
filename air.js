@@ -15,7 +15,8 @@ export const lights=[
   ['Tormenta',-.42,.42,[.27,.355,.44],[.48,.74,1.06],[.145,.19,.22],[.023,.049,.069],[.045,.057,.088],.82]
 ];
 export const familyNames={original:'Cúmulo V1',humilis:'Cumulus humilis',mediocris:'Cumulus mediocris',congestus:'Cumulus congestus',cumulonimbus:'Cumulonimbus',stratocumulus:'Stratocumulus',altocumulus:'Altocumulus',stratus:'Stratus',cirrus:'Cirrus'};
-export const defaults=()=>({family:'original',number:782531,scene:'studio',light:0,rate:1,optics:true,activity:0,reduced:false});
+export const defaults=()=>({family:'original',number:782531,scene:'studio',light:0,rate:1,optics:true,activity:0,reduced:false,
+  bloom:1,reach:1,thickness:1,length:1,wind:1,condensation:1,water:true});
 
 // Mismo filtrado trilineal que WebGL. Las coordenadas son centros de texel.
 function trilerp(buf,x,y,z,channel,tile){
@@ -35,7 +36,7 @@ export class Air {
     this.weather=data.noise;
     this.setField(data);
     this.settings=settings;
-    this.bolt=new Float32Array(4);
+    this.evolution=new Float32Array(4);
     this.drift=new Float32Array(3);
     this.flow=new Float32Array(3);
     this.reset();
@@ -60,19 +61,17 @@ export class Air {
       rx:(hiX-loX+4)/64,rz:(hiZ-loZ+4)/64}:
       {x:0,z:0,bottom:-1,top:1,rx:2.2,rz:1.35};
     this.electric.clear();
-    if(this.bolt)this.bolt.fill(0);
-    this.thunder=0;
   }
   get ice(){return this.settings.family==='cirrus'}
   reset(){
-    this.time=this.age=this.thunder=0;
-    this.drift.fill(0);this.bolt.fill(0);
+    this.time=this.age=0;this.windGain=this.settings.wind;
+    this.drift.fill(0);this.evolution.fill(0);
     this.growth=this.settings.scene==='genesis'?.27:1;
     this.electric.clear();this.fading=0;
   }
   noise(x,y,z,c){return trilerp(this.data.noise,x*64-.5,y*64-.5,z*64-.5,c,true)}
   windSample(x,y,z,c){return trilerp(this.weather,x*64-.5,y*64-.5,z*64-.5,c,true)}
-  wind(x,y,z,t,out){
+  wind(x,y,z,t,out,humidity=0){
     const k=this.storm?2.28:1, gust=this.windSample(x*.128-t*.014,y*.121,z*.121,1)-.5;
     const ripple=sin(x*4.7+z*3.2+t*2.43)*cos(y*6.1-z*1.39-t*1.64);
     const thermal=exp(-.84*((x+.52+.29*sin(t*.27))**2+(z+.31)**2));
@@ -80,27 +79,48 @@ export class Air {
     out[0]=.026+k*(.046*gust+.017*sin(z*1.6+y*1.2+t*.41)+.009*ripple);
     out[1]=.019+.126*thermal+k*(.044*lift+.073*gust+.018*ripple);
     out[2]=.009+k*(.023*cos(x*.78-y*2.3+t*.43)-.033*gust-.012*ripple);
+    if(humidity>.001){
+      // Rizamientos de menor escala al penetrar en aire húmedo.
+      const local=(.012+.021*(1-humidity))*humidity*Math.sqrt(k);
+      out[0]+=local*sin(y*7.1+z*5.3+t*3.86);
+      out[1]+=local*(.93*sin(x*9.7-y*5.9+t*4.35)+ripple);
+      out[2]+=local*.85*cos(x*7.5+z*5.4+t*3.1);
+    }
+    for(let j=0;j<3;j++)out[j]*=this.windGain;
     return out;
   }
-  advance(dt){
+  advance(dt,limit){
     this.time+=dt;
     const genesis=this.settings.scene==='genesis', speed=genesis?this.settings.rate:1;
     this.age+=dt*speed;
+    this.windGain+=(this.settings.wind-this.windGain)*(1-exp(-dt*5.6));
+    if(Math.abs(this.windGain-this.settings.wind)<.0001)this.windGain=this.settings.wind;
     if(genesis){
       const cycle=(this.age/82+.129)%1;
       this.growth=ramp(.017,.39,cycle)*(1-ramp(.62,.991,cycle));
       this.fading=ramp(.55,.91,cycle)*(1-ramp(.94,1,cycle));
-    }else{this.growth=1;this.fading=0;}
+      // La fase continua se comparte con la GPU y las muestras de humedad.
+      const v=this.evolution;
+      v[0]=this.age*.163+this.drift[0]*1.43;
+      v[1]=this.age*.274+this.drift[1]*.81;
+      v[2]=this.windGain;
+      v[3]=(1-this.growth)*(.53+.47*this.fading);
+    }else{this.growth=1;this.fading=0;this.evolution.fill(0);}
     this.wind(.05,.21,.04,this.age,this.flow);
     for(let i=0;i<3;i++)this.drift[i]+=this.flow[i]*dt*speed*.31;
-    this.electric.advance(this,dt);
+    this.electric.advance(this,dt,limit);
   }
   // Consulta del volumen generado por el Worker, con el mismo umbral
   // de condensación. El detalle subvoxel más fino queda reservado a la GPU.
   local(x,y,z){
     const k=1-this.growth;
-    x-=k*(.11+.26*this.fading)*y;
-    y+=k*(.19+.083*y-.093*Math.cos(x*3+z+this.fading*2));
+    const g=this.evolution;
+    if(k>0){
+      x-=k*(.11+.26*this.fading)*y*g[2];
+      z+=.084*g[3]*g[2]*sin(2.3*x+y+g[0]);
+      y+=k*(.19+.083*y-.093*cos(x*3+z+this.fading*2))+
+         g[3]*(.14*sin(x*2.7-z*1.84+g[0])+.058*sin(4.1*z+2.6*y+g[1]));
+    }
     const t=this.age, s=.018*(.6+.23*y);
     x+=s*sin(t*.17);z+=s*(cos(t*.21)-1);y+=s*sin(t*.28);
     if(Math.abs(x)>3.47||Math.abs(y)>2.22||Math.abs(z)>1.97)return 0;
@@ -109,6 +129,7 @@ export class Air {
     const a=(x-this.drift[0])*.97,b=(y-this.drift[1])*.97,c=(z-this.drift[2])*.97;
     d+=(this.noise(a,b,c,3)-.5)*.125+(this.noise(a,b,c,1)-.5)*.063;
     d-=(1-this.growth)*(.796+.089*y+.077*sin(2.61*x+z+this.fading*4));
+    if(k>0)d-=g[3]*(.135*sin(x*2.57-z*1.81+g[0])+.053*cos(y*5.4+z*4.2-g[1]));
     return ramp(-.024,.112,d);
   }
   moisture(x,y,z){return this.local(x,y,z)}
