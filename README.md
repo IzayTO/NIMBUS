@@ -1,40 +1,35 @@
-# NIMBUS LAB · V1
+# NIMBUS LAB · AERIS
 
-Un cúmulo 3D procedural con iluminación de hora dorada. Requiere WebGL 2. Sin dependencias, compilación ni solicitudes a terceros.
+Exploración de nubes volumétricas en WebGL 2. Los módulos, el generador de densidad y el sonido funcionan localmente. No hay servicios remotos ni un paso de compilación.
 
-## Publicar en GitHub Pages
+## Primer vuelo
 
-1. Descomprime el ZIP. Sube juntos los archivos a la raíz del repositorio. `index.html` debe quedar junto a los módulos y los iconos.
-2. En **Settings → Pages** selecciona **Deploy from a branch**, la rama donde subiste los archivos y **/(root)**. Guarda.
-3. Abre la dirección HTTPS de Pages en Safari. En el botón del pulso comprueba que **Uso sin conexión** diga **Listo**.
-4. En iPhone elige **Compartir → Agregar a pantalla de inicio**. Abre el icono una vez con conexión y vuelve a comprobar **Listo** antes de probar el modo avión. Si borras los datos del sitio o el sistema libera el almacenamiento, vuelve a abrirlo con conexión.
+1. Toca **Cúmulo** en la barra inferior y elige **Cloud Ocean**. Desde la escena inicial se propone Cumulus congestus con semilla **1854** y luz de **Atardecer**.
+2. Activa **Sonido** si quieres escuchar el aire. Pulsa **Explorar** y espera a que aparezca la formación.
+3. Elige **Paper** y deja avanzar el avión unos segundos. Arrastra hacia arriba para levantar el morro, hacia abajo para acelerar en descenso y a los lados para virar. Suelta para recuperar el planeo. El botón del ojo alterna **1ª** y **3ª** persona.
+4. Prueba el botón de ocultar para ver toda la escena. Un toque breve recupera la interfaz. La flecha circular reinicia la trayectoria. **Original V1** en el panel de atmósfera recupera la nube, la luz y la vista originales.
 
-Para probar en una computadora, desde esta carpeta ejecuta `python3 -m http.server 8000 --bind 127.0.0.1` y abre [localhost](http://127.0.0.1:8000/). El proyecto usa módulos y un Worker. Abrir el HTML con doble clic desde Archivos no inicia el motor.
+## Explorar
 
-## Controles
+- **Orbit** gira con un dedo. Con dos, desplaza y pellizca a la vez. La cámara conserva el punto situado entre los dedos. En escritorio, usa la rueda para acercar y el botón derecho o Mayús con arrastre para desplazar.
+- **Sun** mueve el Sol o la Luna. **Fly** conserva la órbita guiada con dirección por arrastre. **Paper** también acepta ratón, WASD o flechas. C cambia la cámara, H oculta los controles y R restablece la escena.
+- El icono del atardecer abre la atmósfera. Elige familia, semilla entera de 0 a 4294967295 o dado y pulsa **Explorar**. La formación inicial es determinista. Las gotas, las descargas y el ruido sonoro varían durante cada recorrido.
+- **Genesis** modifica la misma nube a lo largo de un ciclo de 82 segundos a 1×. El ajuste de velocidad controla su evolución. **Thunderhead** prepara un cumulonimbo con turbulencia y truenos. Los relámpagos son opcionales y empiezan apagados.
+- Con la óptica activa, busca el halo en cirros, coronas al mirar la fuente a través de vapor fino, una gloria desde arriba en dirección antisolar o un arcoíris de espaldas al Sol bajo con tiempo de tormenta.
+- En vuelo, abrir la atmósfera detiene temporalmente el avión. El audio se habilita mediante una acción del usuario. En la barra inferior, las capas cambian de perfil y el pulso muestra el diagnóstico.
 
-- **Orbit** gira con un dedo o el ratón. Acerca con dos dedos o con la rueda.
-- **Sun** mueve el Sol al arrastrar. Para pasar a luz frontal sigue arrastrando hacia un lado en varias pasadas.
-- **Fly** recorre la nube en una trayectoria guiada. Arrastra para dirigir la cámara.
-- **Pausa** detiene el viento y el vuelo. Puedes seguir cambiando el punto de vista y el Sol. El dibujo se suspende después de estabilizar la imagen.
-- **Flecha circular** devuelve la escena a la vista inicial y conserva el perfil. **Esquinas** oculta los controles. Toca una vez para recuperarlos.
-- **Pulso** muestra FPS, intervalo medio entre fotogramas, resolución del volumen, máximo de muestras por rayo y perfil. El valor en ms incluye la espera entre dibujos.
-- En teclado usa **H** para ocultar o mostrar, **Esc** para mostrar, **R** para restablecer y **Espacio** para pausar cuando el foco esté fuera de los botones.
+## Abrir y publicar
 
-## Calidad y motor
+Para probar en escritorio, descomprime el ZIP, abre una terminal en la carpeta que contiene `index.html` y ejecuta `python3 -m http.server 8000`. Visita `http://localhost:8000/`. Abrir el HTML mediante `file://` impide cargar correctamente los módulos.
 
-| Perfil | Muestras máximas por rayo | Muestras de aire | Prioridad |
-| --- | ---: | ---: | --- |
-| Performance | 84 | 10 | Fluidez, objetivo de 60 FPS |
-| Balanced | 124 | 18 | Perfil inicial, objetivo de 30 FPS o más |
-| Cinematic | 208 | 32 | Detalle, con mayor coste gráfico |
+En GitHub Pages, sube **todo el contenido del ZIP** al directorio publicado, con `index.html` en la raíz. Mantén los nombres y las rutas relativas. No hace falta subir la vista previa. En Safari, abre la URL HTTPS con conexión, comprueba **Uso sin conexión · Listo** en el diagnóstico y utiliza Compartir → Agregar a inicio. Abre también la instalación con conexión la primera vez.
 
-Son objetivos de diseño. Para comparar perfiles en el teléfono, mantén el mismo encuadre y deja que se estabilice la resolución. La velocidad depende del dispositivo, del ángulo y de la temperatura.
+Si aparece V1 después de actualizar, deja terminar la instalación, cierra todas las pestañas y ventanas de Nimbus, incluida la PWA, y vuelve a abrir. La caché se reemplaza por versión al activar el nuevo Service Worker. Incrementa `VERSION` en `sw.js` en cada publicación y añade cualquier archivo nuevo a `assets`.
 
-- `volume.js` genera en un Worker el campo de densidad y oclusión de 224 × 144 × 128, más una tesela de ruido tridimensional. La semilla es fija.
-- `shaders.js` contiene el GLSL ES 3.00. Integra la absorción y dispersión de la luz con marcha de rayos, sombras volumétricas, dispersión múltiple aproximada y luz en el aire. Las irregularidades de pequeña escala evolucionan con el viento.
-- `renderer.js` reutiliza el volumen de sombras cuando la dirección solar es estable. Mientras arrastras el Sol usa una rejilla más ligera. El historial temporal, el brillo difuso y la curva de color completan la imagen.
-- `camera.js` gestiona la trayectoria y los gestos. `app.js` administra los perfiles, la resolución adaptativa, la pausa y la restauración del contexto. La interfaz está en `index.html` y `style.css`.
-- `manifest.webmanifest`, los dos iconos y `sw.js` permiten instalar y almacenar el proyecto. Cuando publiques cambios incrementa `VERSION` en `sw.js`, actualiza su lista si cambian los archivos y cierra las pestañas anteriores para activar la nueva versión.
+## Alcance técnico
 
-Inspiración visual en las dos capturas de Cloud Lab de Lovis Odin. El volumen se genera localmente a partir de código propio.
+Se conserva el volumen y el atlas de autosombra de V1. Un Worker calcula la nueva densidad antes de reemplazar el campo en la GPU. Cloud Ocean añade una capa regional continua con detalle decreciente y compone el cúmulo principal a su profundidad óptica media. Puede haber suavidad o grano en regiones lejanas y bordes durante el movimiento.
+
+El vuelo usa pasos de 1/120 s, sustentación y resistencia aproximadas, asistencia de planeo y resortes por ala. La humedad consulta el campo 3D con filtrado trilineal y omite el detalle más fino del shader. Las gotas refractan una sola imagen de la escena. La cobertura del diagnóstico es una estimación geométrica. Los fenómenos ópticos y Genesis son aproximaciones visuales.
+
+Balanced apunta a 30–60 FPS, Performance a 60 y Cinematic prioriza la imagen. La adaptación reduce efectos secundarios antes de bajar la resolución interna. El diagnóstico indica cadencia y tiempo entre fotogramas, no tiempo exclusivo de GPU. No hay mediciones de AERIS en un iPhone físico.

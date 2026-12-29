@@ -79,9 +79,100 @@ const lobes = [
   [-1.51,-.61,-1.12,.28,.24,.25],[.32,-.68,-1.29,.44,.32,.25]
 ];
 
-function skeleton() {
+// El contorno se decide antes de erosionarlo. Las familias comparten
+// ruido periódico, pero tienen distribuciones de masa y alturas distintas.
+function formation(type) {
+  if(type==='original')return lobes;
+  const list=[],r=(a,b)=>a+random()*(b-a);
+  const add=(x,y,z,a,b,c)=>list.push([x,y,z,a,b,c]);
+  if(type==='stratus'||type==='cirrus')return list;
+  if(type==='stratocumulus'||type==='altocumulus'){
+    const fine=type==='altocumulus', cols=fine?8:5,rows=fine?5:3;
+    const angle=r(-.36,.36), freq=r(1.6,3.8);
+    for(let i=0;i<cols;i++)for(let j=0;j<rows;j++){
+      if(random()<.17 && i!==2)continue;
+      const x=((i+.5)/cols-.5)*5.35+r(-.17,.17);
+      const z=((j+.5)/rows-.5)*2.8+r(-.13,.13);
+      const y=(fine?.26:-.35)+.14*Math.sin(freq*z+x*angle)+r(-.1,.12);
+      const size=(fine?.41:.76)*r(.73,1.25);
+      add(x,y,z,size,size*r(.43,.79),size*.81);
+      if(!fine)add(x+size*.28,y+.26,z-.09,size*.62,size*.5,size*.62);
+    }
+    return list;
+  }
+  const small=type==='humilis', storm=type==='cumulonimbus', tower=type==='congestus'||storm;
+  const base=small?-.49:tower?-1.48:-.98;
+  const peak=small?r(.24,.58):tower?r(1.45,1.86):r(.70,1.2);
+  const main=r(-.71,.71), tilt=r(-.32,.32);
+  add(0,base+.22,0,r(1.62,2.4),.255,.81);
+  const count=small?5:tower?8:6;
+  for(let i=0;i<count;i++){
+    const x=i===0?main:r(-2.21,2.21), z=i===0?r(-.17,.17):r(-.8,.8);
+    const high=i===0?peak:base+(peak-base)*r(.42,.97)*Math.exp(-Math.abs(x-main)*.39);
+    const n=Math.max(1,Math.ceil((high-base)/.55));
+    const width=(i===0?.94:r(.44,.84))*(small?.85:1);
+    for(let j=0;j<n;j++){
+      const t=(j+.5)/n;
+      const wx=x+tilt*t+r(-.13,.13), wy=base+(high-base)*t;
+      const size=width*(1-.35*t)*r(.8,1.18);
+      const ry=Math.min((high-base)*.62,size*(small?.57:.96));
+      add(wx,wy,z,size,ry,size*r(.76,1.2));
+      for(let branch=0;branch<2;branch++){
+        const a=r(0,6.283), k=size*r(.29,.56);
+        add(wx+Math.cos(a)*size*.8,wy+ry*r(-.1,.72),z+Math.sin(a)*size*.78,k,k*r(.71,1.12),k);
+      }
+    }
+  }
+  if(storm){
+    // Yunque arrastrado por la cizalladura en altura.
+    const dir=random()<.5?-1:1;
+    add(.34*dir,1.43,0,2.48,.32,1.2);
+    for(let j=0;j<10;j++)add(r(-1.4,2.37)*dir,r(1.28,1.58),r(-.65,.65),r(.56,.98),r(.22,.42),r(.45,.85));
+  }
+  return list;
+}
+
+// Los cirros se forman con filamentos curvos y con caída en el extremo.
+// El estrato usa dos superficies de condensación perturbadas.
+function layers(sdf,type,noise){
+  const threads=type==='cirrus';
+  const phase=random()*6.28, shear=random()*.46-.23;
+  if(threads){
+    for(let k=0;k<23;k++){
+      const cy=(k%4-1.5)*.32+random()*.18, cz=(random()-.5)*2.55;
+      const start=-2.95+random()*1.85,len=2.4+random()*(2.92-start-2.4);
+      const fall=.3+random()*.56;
+      for(let x=0;x<NX;x++){
+        const wx=(x+.5-NX/2)*STEP, f=(wx-start)/len;
+        if(f<0||f>=1)continue;
+        const y0=cy+shear*wx+.19*Math.sin(wx*1.4+phase+cz)-fall*f**5;
+        const z0=cz+.22*Math.cos(wx*1.5+phase+cy);
+        const w=(.05+.11*Math.sin(f*Math.PI))*(1-.31*f);
+        for(let z=Math.max(0,Math.floor((z0-.48)*32+NZ/2));z<Math.min(NZ,(z0+.48)*32+NZ/2);z++){
+          const dz=((z+.5-NZ/2)*STEP-z0)*.6;
+          for(let y=Math.max(0,Math.floor((y0-.27)*32+NY/2));y<Math.min(NY,(y0+.27)*32+NY/2);y++){
+            const dy=(y+.5-NY/2)*STEP-y0, i=z*SLICE+y*NX+x;
+            sdf[i]=Math.max(sdf[i],w-Math.sqrt(dz*dz+dy*dy));
+          }
+        }
+      }
+    }
+  }else{
+    for(let z=0;z<NZ;z++)for(let x=0;x<NX;x++){
+      const wx=(x+.5-NX/2)*STEP,wz=(z+.5-NZ/2)*STEP;
+      const h=.18*Math.sin(phase+wx+wz)+.45*sample(noise,x*.22,4,z*.3,0);
+      const margin=1.64-Math.hypot(.51*wx,wz);
+      for(let y=0;y<NY;y++){
+        const wy=(y+.5-NY/2)*STEP;
+        sdf[z*SLICE+y*NX+x]=Math.min(margin,.23+h-wy,.52+wy-.31*h);
+      }
+    }
+  }
+}
+
+function skeleton(type,noise) {
   const sdf = new Float32Array(SLICE*NZ).fill(-.85);
-  for (const [cx,cy,cz,rx,ry,rz] of lobes) {
+  for (const [cx,cy,cz,rx,ry,rz] of formation(type)) {
     const r = Math.min(rx,ry,rz), join = Math.min(.18, r*.5);
     const reach = 1 + .59 / r;
     const x0=Math.max(0,Math.floor((cx-rx*reach)/STEP+NX/2));
@@ -105,11 +196,15 @@ function skeleton() {
       }
     }
   }
+  if(type==='cirrus'||type==='stratus')layers(sdf,type,noise);
   return sdf;
 }
 
-function buildField(noise) {
-  const sdf = skeleton();
+function buildField(noise,type) {
+  const sdf = skeleton(type,noise);
+  self.postMessage({stage:'Erosionando bordes y cavidades…'});
+  const erosion=({humilis:.76,altocumulus:.53,stratus:.49,cumulonimbus:.93})[type]||1;
+  const floor=({humilis:-.49,mediocris:-.98,congestus:-1.48,cumulonimbus:-1.48})[type]??-1.7;
   const field = new Uint8Array(SLICE*NZ*2);
   for (let z=0,p=0;z<NZ;z++) for (let y=0;y<NY;y++) for (let x=0;x<NX;x++,p++) {
     if (sdf[p] < -.54) continue;
@@ -123,7 +218,9 @@ function buildField(noise) {
     const base = (y+.5-NY/2)*STEP + 1.29;
     const offset = .27*a+.10*b+.10*c+.12*ragged;
     const turbulence = .34*puff+.219*mid+.14*small;
-    let d = Math.min(sdf[p]+offset+turbulence-.034,base+.055*b+.23*turbulence);
+    let d;
+    if(type==='original'){
+    d = Math.min(sdf[p]+offset+turbulence-.034,base+.055*b+.23*turbulence);
     // Pequeña corriente seca que separa la cornisa de la base.
     const wx=(x+.5-NX/2)*STEP, wy=base-1.29, wz=(z+.5-NZ/2)*STEP;
     const ax=(wx-.19+.068*wz), ay=(wy-.29+.15*wz-.34*ax);
@@ -131,10 +228,19 @@ function buildField(noise) {
     d=Math.min(d,window+.41*turbulence-.04*c);
     const notch = Math.sqrt((wx+1.06)**2+(wy+.55+.2*wz)**2*.78)-.084;
     d=Math.min(d,notch+.49*turbulence);
+    }else if(type==='cirrus'){
+      const filament=sample(noise,x*.15,y*2.7,z*2.12,2);
+      d=sdf[p]-.101+filament*.153+.46*offset+.049*small;
+    }else{
+      d=Math.min(sdf[p]+erosion*(offset+turbulence-.036),base-1.29-floor+.07*b+.16*turbulence);
+      const gap=Math.min(3.33-Math.abs((x+.5-NX/2)*STEP),1.84-Math.abs((z+.5-NZ/2)*STEP),2.1-Math.abs((y+.5-NY/2)*STEP));
+      d=Math.min(d,gap*.56+erosion*(.7*turbulence+.44*offset)-.09);
+    }
     const border = Math.min(x,NX-1-x,y,NY-1-y,z,NZ-1-z);
     d=Math.min(d,(border-3)*STEP);
     field[p*2] = 255*saturate(d+.55)+.5;
   }
+  self.postMessage({stage:'Calculando la luz ambiental…'});
   // Oclusión de la bóveda celeste a escala local y a escala de la torre.
   for (let z=0;z<NZ;z++) for (let x=0;x<NX;x++) {
     let overhead=0;
@@ -156,8 +262,11 @@ function buildField(noise) {
   return field;
 }
 
-self.onmessage = () => {
+self.onmessage = ({data:{family='original',number=782531}}) => {
+  seed=family==='original'?782531:((number|0)^0x46a5d1c3)||-1;
+  self.postMessage({stage:'Generando ruido tridimensional…'});
   const noise = makeNoise();
-  const field = buildField(noise);
+  self.postMessage({stage:'Formando estructuras volumétricas…'});
+  const field = buildField(noise,family);
   self.postMessage({field,noise,size:[NX,NY,NZ],tile:N}, [field.buffer,noise.buffer]);
 };

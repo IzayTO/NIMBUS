@@ -6,8 +6,8 @@
   <meta name="theme-color" content="#2a2428">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <meta name="description" content="Un cúmulo volumétrico en tiempo real bajo la luz de la hora dorada.">
-  <title>NIMBUS LAB · Hora dorada</title>
+  <meta name="description" content="Explora nubes volumétricas y atraviesa el cielo en un avión de papel.">
+  <title>NIMBUS LAB · AERIS</title>
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="apple-touch-icon" href="./icon-192.png">
   <link rel="icon" type="image/png" href="./icon-192.png">
@@ -26,7 +26,14 @@
       <symbol id="sun" viewBox="0 0 24 24">
         <circle cx="12" cy="12" r="4.6"/><path d="M12 1v3m0 16v3M1 12h3m16 0h3M4.2 4.2l2.1 2.1m11.4 11.4 2.1 2.1M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/>
       </symbol>
-      <symbol id="fly" viewBox="0 0 24 24">
+      <symbol id="fly" viewBox="0 0 24 24"><path d="m2 13 9-10 11 8-9-2-2 11-2-10Z"/></symbol>
+      <symbol id="eye" viewBox="0 0 24 24"><path d="M1 12Q12 -3 23 12Q12 27 1 12Z"/><circle cx="12" cy="12" r="3.6"/></symbol>
+      <symbol id="cross" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+      <symbol id="dice" viewBox="0 0 24 24"><g transform="rotate(-13 12 12)"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="M8 8h.1m4 4h.1m4 4h.1" stroke-width="3"/></g></symbol>
+      <symbol id="sea" viewBox="0 0 24 24"><path d="M2 8Q5 5 9 8T16 8T22 8M2 13Q5 10 9 13T16 13T22 13M2 18Q5 15 9 18T16 18T22 18"/></symbol>
+      <symbol id="bolt" viewBox="0 0 24 24"><path d="M14 2 5 13h6l-1 9 9-12h-6z"/></symbol>
+      <symbol id="gen" viewBox="0 0 24 24"><path d="M12 2Q12 12 2 12Q12 12 12 22Q12 12 22 12Q12 12 12 2ZM4 3V7M2 5H6"/></symbol>
+      <symbol id="paper" viewBox="0 0 24 24">
         <path d="M2.6 10.8 21.4 2.6l-7.1 18.8-3.1-8.1zm8.6 2.5L21.4 2.6"/>
       </symbol>
       <symbol id="pause" viewBox="0 0 24 24"><path stroke-width="3.6" d="M8 5v14M16 5v14"/></symbol>
@@ -56,6 +63,7 @@
         <button aria-pressed="true" data-mode="orbit" title="Girar y acercar"><svg><use href="#orbit"/></svg>Orbit</button>
         <button aria-pressed="false" data-mode="sun" title="Mover el Sol"><svg><use href="#sun"/></svg>Sun</button>
         <button aria-pressed="false" data-mode="fly" title="Vuelo guiado"><svg><use href="#fly"/></svg>Fly</button>
+        <button aria-pressed="false" data-mode="paper" title="Paper Flight" aria-label="Paper Flight"><svg><use href="#paper"/></svg>Paper</button>
       </nav>
       <div class="bottom">
         <section class="glass pop" id="metrics" aria-label="Diagnóstico" hidden>
@@ -63,6 +71,9 @@
           <div class="numbers"><span id="fps">— FPS</span><span id="ms">— ms</span></div>
           <div>Resolución interna <span id="resolution">—</span></div>
           <div>Muestras por rayo <span id="samples">—</span></div>
+          <div>Volúmenes activos <span id="volumes">1</span></div>
+          <div>Calidad adaptativa <span id="adaptive">—</span></div>
+          <div id="waterRow" hidden>Gotas · cobertura <span id="water">—</span></div>
           <div>Uso sin conexión <span id="cacheState">Preparando…</span></div>
         </section>
         <div id="qualities" class="glass pop" role="group" aria-label="Perfil gráfico" hidden>
@@ -71,19 +82,41 @@
           <button data-profile="2" aria-pressed="false">Cinematic</button>
         </div>
         <footer class="glass">
-          <div class="scene"><svg><use href="#sunset"/></svg><div>Cúmulo<small>Hora dorada</small></div></div>
+          <button class="scene" id="scene" aria-controls="studio" aria-expanded="false" aria-label="Escenario, nube, luz y sonido">
+            <svg><use href="#sunset"/></svg><span><span id="sceneName">Cúmulo</span><small id="timeName">Hora dorada</small></span>
+          </button>
           <span class="line"></span>
           <button id="quality" aria-controls="qualities" aria-expanded="false" title="Perfil gráfico">
             <svg><use href="#layers"/></svg><span id="qualityName">Balanced</span><svg class="caret"><use href="#arrow"/></svg>
           </button>
           <span class="line"></span>
           <button id="stats" aria-expanded="false" aria-controls="metrics" aria-label="Diagnóstico" title="Diagnóstico"><svg><use href="#pulse"/></svg></button>
+          <button id="view" title="Cambiar perspectiva" aria-label="Cámara externa" aria-pressed="false" hidden><svg><use href="#eye"/></svg><span id="lensName">1ª</span></button>
         </footer>
       </div>
+      <section id="studio" aria-label="Atmósfera" class="glass" hidden>
+        <div class="sheetTitle"><h1>Atmósfera</h1><span>AERIS</span><button id="close" aria-label="Cerrar"><svg><use href="#cross"/></svg></button></div>
+        <div class="scenarios" role="group" aria-label="Escenario">
+          <button data-scene="studio"><svg><use href="#mark"/></svg>Nube</button>
+          <button data-scene="ocean"><svg><use href="#sea"/></svg>Cloud Ocean</button>
+          <button data-scene="storm"><svg><use href="#bolt"/></svg>Thunderhead</button>
+          <button data-scene="genesis"><svg><use href="#gen"/></svg>Genesis</button>
+        </div>
+        <label class="row">Formación<select id="family"></select></label>
+        <div class="row"><label for="seed">Semilla</label><input type="text" inputmode="numeric" maxlength="10" id="seed" autocomplete="off"><button id="diceButton" aria-label="Semilla aleatoria" title="Semilla aleatoria"><svg><use href="#dice"/></svg></button></div>
+        <label class="row">Luz<select id="light"></select></label>
+        <label class="row" id="speedRow" hidden>Evolución<select id="rate"><option value="0.25">0.25 ×</option><option value="0.5">0.5 ×</option><option value="1">1 ×</option><option value="2">2 ×</option><option value="4">4 ×</option></select></label>
+        <label class="row" id="flashRow" hidden>Relámpagos<input type="checkbox" id="flashes"></label>
+        <label class="row">Óptica atmosférica<input type="checkbox" id="optics" checked></label>
+        <div class="row sound"><label for="sound">Sonido</label><input type="range" id="volume" min="0" max="100" value="42" aria-label="Volumen"><input type="checkbox" id="sound"></div>
+        <div class="actions"><button id="v1">Original V1</button><button id="apply">Explorar</button></div>
+      </section>
     </div>
     <div id="toast" role="status" hidden></div>
     <div id="loading" role="status">
       <svg><use href="#mark"/></svg>
+      <strong id="sceneTitle">NIMBUS LAB · AERIS</strong>
+      <div class="progress"></div>
       <span id="status">Formando la nube…</span>
       <button id="retry" hidden>Reintentar</button>
     </div>

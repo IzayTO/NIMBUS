@@ -1,3 +1,4 @@
+import {atmosphere} from './atmosphere.js';
 // GLSL ES 3.00. Solo se requieren formatos filtrables del núcleo de WebGL 2.
 export const vertex = `#version 300 es
 out vec2 uv;
@@ -15,6 +16,20 @@ out vec4 frag;
 
 uniform sampler3D uField, uNoise;
 uniform vec3 uSun;
+uniform vec2 uLife;
+// Cizalladura y ascenso dentro del mismo campo, compartidos por el atlas
+// de sombra, los rayos de cámara y la consulta de humedad en CPU.
+vec3 evolving(vec3 p){
+    if(uLife.x>=1.)return p;
+    float k=1.-uLife.x;
+    p.x-=k*(.11+.26*uLife.y)*p.y;
+    p.y+=k*(.19+.083*p.y-.093*cos(p.x*3.+p.z+uLife.y*2.));
+    return p;
+}
+float evaporation(vec3 p){
+    if(uLife.x>=1.)return 0.;
+    return (1.-uLife.x)*(.796+.089*p.y+.077*sin(2.61*p.x+p.z+uLife.y*4.));
+}
 uniform vec4 uAtlas; // ancho y alto por corte, columnas y filas
 const vec3 box = vec3(3.5, 2.25, 2.0);
 const vec3 scale = 0.5 / box;
@@ -55,8 +70,9 @@ void main() {
         float f=float(j+1)*inc;
         float next=min(endT, .62*f+2.38*f*f+5.8*f*f*f);
         vec3 tc2=tc+uSun*scale*((t+next)*.5);
-        float d=textureLod(uField,tc2,0.).r-.55;
-        integral+=density(d)*(next-t);
+        vec3 shape=evolving((tc2-.5)/scale);
+        float d=textureLod(uField,fieldUV(shape),0.).r-.55;
+        integral+=density(d-evaporation(shape))*(next-t);
         if(next>=endT) break;
         t=next;
     }
@@ -91,6 +107,7 @@ float hg(float mu,float g) {
     return (1.-g*g)/(den*sqrt(den));
 }
 
+${atmosphere}
 vec3 sky(vec3 rd, float mu, vec3 sunColor) {
     float h=rd.y;
     vec3 lower=vec3(.125,.086,.089);
@@ -105,7 +122,17 @@ vec3 sky(vec3 rd, float mu, vec3 sunColor) {
     float halo=.136*exp(-theta*4.)+.42*exp(-theta*11.)
               +.014/(.009+theta*theta)+.0024/(.00035+theta*theta);
     float disc=1.-smoothstep(.010,.014,theta);
-    return c+sunColor*(halo+14.*disc);
+    if(uLight==0)return c+sunColor*(halo+14.*disc);
+    c=mix(uLower,uHorizon,smoothstep(-.47,.042,h));
+    c=mix(c,uZenith,smoothstep(.004,.65,h));
+    if(uLight==5){
+        c+=stars(rd)*vec3(.43,.51,.73);
+        if(theta<.38)c+=moon(rd,theta);
+        return c;
+    }
+    if(uLight==4)c+=stars(rd)*.19;
+    if(uLight==6)return c+sunColor*halo*.18;
+    return c+sunColor*(halo+disc*9.)*(uLight==4?.32:1.);
 }
 
 // Integramos también la luz en el aire entre el ojo y la masa opaca.
@@ -135,22 +162,23 @@ void main() {
     float aureole=smoothstep(.85,1.,mu);
     float back=smoothstep(.36,.99,mu);
     vec3 solar=mix(vec3(1.,.44,.10),vec3(1.,.943,.84),smoothstep(-.10,.58,uSun.y));
-    vec3 sunColor=solar*vec3(1.,1.13,1.23);
+    if(uLight!=0)solar=uKey;
+    vec3 sunColor=solar*(uLight==0?vec3(1.,1.13,1.23):vec3(1.));
     vec3 bg=sky(rd,mu,sunColor);
     vec2 hit=slab(uEye,safeInv(rd));
     float t=hit.x;
     float T=1., weightedDepth=0.;
     vec3 radiance=vec3(0.);
-    vec3 winds=vec3(uTime*.012,uTime*.005,uTime*.003);
+    vec3 winds=uDrift;
     vec3 waves=.018*vec3(sin(uTime*.17),sin(uTime*.28),cos(uTime*.21)-1.);
     float single=.48*hg(mu,.756)+.24*hg(mu,-.24)+.08;
     float multiple=hg(mu,.34);
     if(t<hit.y) {
         for(int i=0;i<208;i++) {
             if (i>=uMaxSteps || t>=hit.y || T<.004) break;
-            vec3 p=uEye+rd*t;
+            vec3 p=evolving(uEye+rd*t);
             vec2 s=textureLod(uField,fieldUV(p+waves*(.6+.23*p.y)),0.).rg;
-            float d=s.r-.55;
+            float d=s.r-.55-evaporation(p);
             if(d<-.125) {
                 t+=max(uStep,(-d-.069)*.51);
                 continue;
@@ -158,10 +186,11 @@ void main() {
             float stepScale = mix(.71,1.44,smoothstep(.005,.19,d));
             float ds=min(hit.y-t,uStep*stepScale);
             if(ds<=0.) break;
-            p+=rd*((.5+.72*(jitter-.5))*ds);
+            vec3 world=uEye+rd*(t+(.5+.72*(jitter-.5))*ds);
+            p=evolving(world);
             vec3 coord=p+waves*(.6+.23*p.y);
             s=textureLod(uField,fieldUV(coord),0.).rg;
-            d=s.r-.55;
+            d=s.r-.55-evaporation(coord);
             vec4 detail=textureLod(uNoise,(coord-winds)*.97,0.);
             d+=(detail.a-.5)*.125+(detail.g-.5)*.063;
             if(uQuality>0 && abs(d)<.24){
@@ -172,8 +201,8 @@ void main() {
             }
             float rho=density(d);
             if(rho>.0004) {
-                float tau=depthAt(coord);
-                tau=max(0.,tau+(rho-density(s.r-.55))*.57);
+                float tau=depthAt(world+waves*(.6+.23*p.y));
+                tau=max(0.,tau+(rho-density(s.r-.55-evaporation(coord)))*.57);
                 float opacity=1.-exp(-rho*extinction*ds);
                 float w=T*opacity;
                 float powder=1.-exp(-4.2*rho);
@@ -188,7 +217,7 @@ void main() {
                 // La base fina recibe luz reflejada desde las capas inferiores.
                 float baseLight=1.-smoothstep(-1.38,-1.12,p.y);
                 ambient+=baseLight*baseLight*solar*(.12+.53*back)*(.36+.64*s.g);
-                vec3 source=ambient+solar*brightness*(1.03-.32*back);
+                vec3 source=ambient*uFill+solar*brightness*(1.03-.32*back)+flash(world);
                 radiance+=w*source;
                 weightedDepth+=w*t;
                 T*=1.-opacity;
@@ -196,20 +225,22 @@ void main() {
             t+=ds;
         }
     }
-    float range=length(uEye);
+    float range=min(18.,length(uEye));
     float meanDist=T<.997 ? weightedDepth/max(.003,1.-T) : range;
+    if(uDeckSteps>0)ocean(rd,solar,bg,mu,radiance,T,meanDist);
     vec3 color=radiance+T*bg;
     float haze=(.016+.026*back)*min(meanDist/8.,1.35);
-    color=mix(color,vec3(.67,.47,.36),haze*(1.-T));
-    if(aureole>.001) {
+    color=mix(color,uLight==0?vec3(.67,.47,.36):uHorizon,haze*(1.-T));
+    color+=optics(rd,mu,T,length(rd-uSun));
+    if(aureole>.001 && uAirSteps>0) {
         float extent=mix(meanDist,range+1.8,T);
         float lit=airVisibility(rd,extent,.5+.82*(jitter-.5));
         float phase=.24+.76*exp(-length(rd-uSun)*5.);
-        float air=aureole*phase*min(1.15,extent*.13);
+        float air=aureole*phase*min(1.15,extent*.13)*(uLight==6?.18:1.);
         color+=sunColor*air*mix(.92,.56,T)*lit;
         color*=1.-air*(1.-lit)*mix(.18,.93,T);
     }
-    vec3 code=encode(max(vec3(0.),color));
+    vec3 code=encode(max(vec3(0.),color*uExposure));
     // Reproyección del centro óptico y rechazo de desoclusiones.
     float depth=meanDist/22.;
     vec3 prev=uPreviousView*(uEye+rd*meanDist-uPreviousEye);

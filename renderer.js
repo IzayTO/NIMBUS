@@ -1,3 +1,5 @@
+import {paperVS,paperFS,paperVertices,lensVS,lensFS} from './paper.js';
+import {lights,ramp} from './air.js';
 import {vertex, light, volume, glow, finish} from './shaders.js';
 
 export const profiles = [
@@ -6,18 +8,21 @@ export const profiles = [
   {name:'Cinematic', step:.027, steps:208, air:32, light:34, pixels:685000, min:340000, max:1150000, target:20}
 ];
 
-export function loadVolume(){
+export function loadVolume(settings,status){
   return new Promise((resolve,reject)=>{
     const worker = new Worker(new URL('./volume.js', import.meta.url));
-    worker.onmessage = ({data}) => { worker.terminate(); resolve(data); };
+    worker.onmessage=({data})=>{
+      if(data.stage){status(data.stage);return;}
+      worker.terminate();resolve(data);
+    };
     worker.onerror = e => { worker.terminate(); reject(new Error(e.message || 'Error al generar el volumen')); };
-    worker.postMessage('build');
+    worker.postMessage(settings);
   });
 }
 
-function compile(gl,fs){
+function compile(gl,fs,vs=vertex){
   const program=gl.createProgram();
-  for (const [type,source] of [[gl.VERTEX_SHADER,vertex],[gl.FRAGMENT_SHADER,fs]]) {
+  for (const [type,source] of [[gl.VERTEX_SHADER,vs],[gl.FRAGMENT_SHADER,fs]]) {
     const shader=gl.createShader(type);
     gl.shaderSource(shader,source);
     gl.compileShader(shader);
@@ -81,6 +86,25 @@ export function createRenderer(gl,data) {
   const grid = fieldTexture(gl,data.field,data.size,false);
   const detail = fieldTexture(gl,data.noise,[data.tile,data.tile,data.tile],true);
   const shadow=compile(gl,light), scene=compile(gl,volume), filter=compile(gl,glow), post=compile(gl,finish);
+  const paper=compile(gl,paperFS,paperVS),lensPass=compile(gl,lensFS,lensVS);
+  const key=new Float32Array(3),paperLighting=new Float32Array(4),lensDir=new Float32Array(3);
+  let layer=null,depthBuffer=null;
+  function discardLayer(){
+    if(!layer)return;
+    gl.deleteRenderbuffer(depthBuffer);layer.dispose();layer=depthBuffer=null;
+  }
+  function withDepth(){
+    const w=gl.drawingBufferWidth,h=gl.drawingBufferHeight;
+    if(layer?.width===w&&layer.height===h)return;
+    discardLayer();
+    layer=surface(gl,w,h);
+    depthBuffer=gl.createRenderbuffer();
+    gl.bindRenderbuffer(gl.RENDERBUFFER,depthBuffer);
+    gl.renderbufferStorage(gl.RENDERBUFFER,gl.DEPTH_COMPONENT16,w,h);
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.RENDERBUFFER,depthBuffer);
+    if(gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE)throw Error('No se pudo componer la vista de vuelo');
+    gl.bindRenderbuffer(gl.RENDERBUFFER,null);
+  }
   const atlases = [[96,60,8,6],[168,108,12,7]];
   const maps = atlases.map(([w,h,n,m])=>surface(gl,w*n,h*m,true));
   const prevView=new Float32Array(9), prevEye=new Float32Array(3);
@@ -105,16 +129,66 @@ export function createRenderer(gl,data) {
     filter.v2('uDelta',1/input.width,1/input.height);
     draw();
   }
-  function render(camera,time,quality,move,changingSun) {
+  function aircraft(camera,air,p,lens,light){
+    const w=layer.width,h=layer.height;
+    start(paper,layer);
+    gl.clear(gl.DEPTH_BUFFER_BIT);
+    gl.enable(gl.DEPTH_TEST);
+    paper.m3('uModel',p.axes);paper.m3('uCamera',camera.basis);
+    paper.v3('uOffset',p.offset);paper.v2('uFlex',p.flex[0],p.flex[1]);
+    paper.v2('uFov',camera.fov[0],camera.fov[1]);
+    paper.f('uClock',p.clock);
+    key.set(light[3]);
+    if(air.settings.light===0){
+      const blend=ramp(-.10,.58,camera.sun[1]);
+      key[1]=.44+.503*blend;key[2]=.1+.74*blend;
+    }
+    paper.v3('uSun',camera.sun);paper.v3('uKey',key);paper.v3('uFill',light[4]);
+    paperLighting[0]=p.sun;
+    paperLighting[1]=p.moist;
+    const {x,y,z}=p.pose, b=air.bolt;
+    paperLighting[2]=b[3]/(1+3*((b[0]-x)**2+(b[1]-y)**2+(b[2]-z)**2));
+    paperLighting[3]=p.follow;
+    paper.v4('uPaper',paperLighting);
+    gl.drawArrays(gl.TRIANGLES,0,paperVertices);
+    gl.disable(gl.DEPTH_TEST);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,null);
+    gl.blitFramebuffer(0,0,w,h,0,0,w,h,gl.COLOR_BUFFER_BIT,gl.NEAREST);
+    gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+    if(!lens.count)return;
+    start(lensPass,null);
+    const m=camera.basis, l=camera.sun;
+    for(let i=0;i<3;i++)lensDir[i]=l[0]*m[3*i]+l[1]*m[3*i+1]+l[2]*m[3*i+2];
+    lensPass.tex('uImage',0,layer.tex);
+    lensPass.v4('uDrops[0]',lens.buffer);
+    lensPass.v2('uSize',w,h);lensPass.v2('uPixel',Math.min(1,h/w),Math.min(1,w/h));
+    lensPass.v2('uFov',camera.fov[0],camera.fov[1]);
+    lensPass.v3('uLensSun',lensDir);lensPass.f('uSunlight',p.sun);
+    lensPass.v3('uTint',key);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP,0,4,lens.count);
+    gl.disable(gl.BLEND);
+  }
+  let prevGrowth=-1, prevFade=-1;
+  function render(camera,air,quality,plane,lens,lite) {
+    const time=air.age,move=camera.moving,changingSun=camera.sunMoving;
+    const env=air.settings, lighting=lights[env.light];
+    const growing=env.scene==='genesis'&&air.growth<.999;
+    const active=plane.active;
+    if(active)withDepth();else discardLayer();
     const {eye,basis,sun,fov}=camera, config=profiles[quality];
-    const map=changingSun?0:1, atlas=atlases[map];
+    const map=(changingSun||growing)?0:1, atlas=atlases[map];
     if(quality!==oldQuality) history=0;
     if(map!==oldMap || quality!==oldQuality ||
+      Math.abs(prevGrowth-air.growth)>.009 || Math.abs(prevFade-air.fading)>.064 ||
       Math.abs(sun[0]-lastSun[0])+Math.abs(sun[1]-lastSun[1])+Math.abs(sun[2]-lastSun[2])>.00015) {
       start(shadow,maps[map]);
       shadow.tex('uField',0,grid);
       shadow.v3('uSun',sun);
       shadow.v4('uAtlas',atlas);
+      shadow.v2('uLife',air.growth,air.fading);
+      prevGrowth=air.growth;prevFade=air.fading;
       shadow.i('uLightSteps',map?config.light:14);
       draw();
       lastSun.set(sun);
@@ -127,11 +201,19 @@ export function createRenderer(gl,data) {
     scene.tex('uShadow',2,maps[map].tex);
     scene.tex('uHistory',3,src.tex);
     scene.v4('uAtlas',atlas);
+    scene.v2('uLife',air.growth,air.fading);
+    scene.i('uLight',env.light);
+    scene.v3('uKey',lighting[3]);scene.v3('uFill',lighting[4]);
+    scene.v3('uHorizon',lighting[5]);scene.v3('uZenith',lighting[6]);scene.v3('uLower',lighting[7]);
+    scene.f('uExposure',lighting[8]);
+    scene.v4('uBolt',air.bolt);scene.v3('uDrift',air.drift);
+    scene.i('uDeckSteps',air.ocean?(lite?20:quality===0?24:quality===1?39:60):0);
+    scene.i('uOptics',env.optics?1:0);scene.i('uIce',air.ice?1:0);scene.i('uStorm',air.storm?1:0);
     scene.f('uTime',time); scene.f('uFrame',frame);
     scene.f('uStep',config.step);
-    scene.f('uHistoryWeight',Math.min(history/(history+1),changingSun ? .27 : (move ? .56 : .871)));
+    scene.f('uHistoryWeight',Math.min(history/(history+1),air.bolt[3]>.02 ? .12 : changingSun ? .27 : (move ? .56 : .871)));
     scene.i('uMaxSteps',config.steps);
-    scene.i('uAirSteps',config.air);
+    scene.i('uAirSteps',lite?Math.ceil(config.air*.6):config.air);
     scene.i('uQuality',quality);
     scene.v2('uSize',w,h);
     scene.v2('uFov',fov[0],fov[1]);
@@ -140,20 +222,32 @@ export function createRenderer(gl,data) {
     scene.v3('uPreviousEye',prevEye); scene.m3('uPreviousView',prevView);
     draw();
     downsample(dst,buffers[2]); downsample(buffers[2],buffers[3]);
-    start(post,null);
+    start(post,layer);
     post.tex('uScene',0,dst.tex); post.tex('uGlow',1,buffers[2].tex); post.tex('uWide',2,buffers[3].tex);
     post.v2('uSize',w,h);
     post.f('uSharp',move ? .27 : .62);
     draw();
+    if(active)aircraft(camera,air,plane,lens,lighting);
     read=1-read;
     prevEye.set(eye);
     for(let i=0;i<3;i++) for(let j=0;j<3;j++) prevView[i*3+j]=basis[j*3+i];
     frame=(frame+1)%4096;
     history=Math.min(history+1,30);
   }
-  return {resize,render,reset(){history=frame=0;},dispose(){
+  // Reutilizamos los dos volúmenes de GPU. El intercambio se realiza entre
+  // fotogramas, una vez que el Worker entrega el campo completo.
+  function replace(next){
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(grid.target,grid.id);
+    gl.texSubImage3D(grid.target,0,0,0,0,...next.size,gl.RG,gl.UNSIGNED_BYTE,next.field);
+    gl.bindTexture(detail.target,detail.id);
+    gl.texSubImage3D(detail.target,0,0,0,0,next.tile,next.tile,next.tile,gl.RGBA,gl.UNSIGNED_BYTE,next.noise);
+    history=frame=0; oldMap=-1;
+  }
+  return {resize,render,replace,reset(){history=frame=0;},dispose(){
+    discardLayer();
     for(const b of [...buffers,...maps]) b.dispose();
     for(const t of [grid,detail]) gl.deleteTexture(t.id);
-    for(const s of [shadow,scene,filter,post]) gl.deleteProgram(s.program);
+    for(const s of [shadow,scene,filter,post,paper,lensPass]) gl.deleteProgram(s.program);
   }};
 }

@@ -1,9 +1,10 @@
 // Cambia VERSION con cada publicación que modifique los archivos del proyecto.
-const VERSION='v1.0.0';
+const VERSION='aeris-2.0.0';
 const ROOT=self.registration.scope;
 const PREFIX='nimbus-lab:'+ROOT+'|';
 const CACHE=PREFIX+VERSION;
 const assets=['./index.html','./app.js','./camera.js','./renderer.js','./shaders.js',
+  './air.js','./flight.js','./paper.js','./atmosphere.js','./audio.js','./settings.js',
   './volume.js','./style.css','./manifest.webmanifest','./icon-192.png','./icon-512.png'];
 const urls=new Set(assets.map(path=>new URL(path,ROOT).href));
 self.addEventListener('install',event=>{

@@ -3,7 +3,7 @@
 const clamp=(x,a,b)=>Math.min(b,Math.max(a,x));
 const smooth=x=>(x=clamp(x,0,1),x*x*(3-2*x));
 const {sin,cos,abs}=Math;
-const initial=()=>({yaw:0,pitch:0,distance:8.6,az:.063,alt:.145});
+const initial=()=>({yaw:0,pitch:0,distance:8.6,x:0,y:0,z:0,az:.063,alt:.145});
 
 export class Camera {
   constructor(){
@@ -24,6 +24,7 @@ export class Camera {
   select(mode) {
     if(this.mode===mode)return;
     this.flight=0;
+    if(mode==='fly')this.goal.x=this.goal.y=this.goal.z=0;
     this.mode=mode;
   }
   drag(dx,dy,w,h){
@@ -38,12 +39,20 @@ export class Camera {
     } else {
       const speed=this.mode==='fly'?1.28:2.94;
       a.yaw-=dx*speed/unit;
-      a.pitch=clamp(a.pitch+dy*speed*.72/unit,-1.34,1.34);
+      a.pitch=clamp(a.pitch+dy*speed*.72/unit,-1.56,1.56);
     }
   }
   zoom(ratio){
     if(this.mode!=='orbit')return;
-    this.goal.distance=clamp(this.goal.distance*ratio,3.4,17.6);
+    this.goal.distance=clamp(this.goal.distance*ratio,.055,28);
+  }
+  pan(dx,dy,w,h){
+    if(this.mode!=='orbit')return;
+    const a=this.goal,m=this.basis;
+    const sx=-dx*2*this.fov[0]*a.distance/w, sy=dy*2*this.fov[1]*a.distance/h;
+    a.x=clamp(a.x+m[0]*sx+m[3]*sy,-9,9);
+    a.y=clamp(a.y+m[1]*sx+m[4]*sy,-7,7);
+    a.z=clamp(a.z+m[2]*sx+m[5]*sy,-8,8);
   }
   update(dt,aspect,playing){
     const a=this.goal, c=this.current;
@@ -69,7 +78,7 @@ export class Camera {
     }
     const x=sin(c.yaw), z=cos(c.yaw), v=sin(c.pitch), u=cos(c.pitch), d=c.distance;
     const wide=smooth((aspect-.79)/.57);
-    this.eye[0]=d*x*u; this.eye[1]=d*v+.19*wide; this.eye[2]=d*z*u;
+    this.eye[0]=c.x+d*x*u; this.eye[1]=c.y+d*v+.19*wide; this.eye[2]=c.z+d*z*u;
     const m=this.basis;
     m[0]=z; m[1]=0; m[2]=-x;
     m[3]=-x*v; m[4]=u; m[5]=-z*v;
@@ -82,7 +91,7 @@ export class Camera {
   }
 }
 
-export function gestures(canvas,camera,{tap,begin,wake}){
+export function gestures(canvas,camera,{tap,begin,wake,stick}){
   const pointers=new Map();
   let tapId=null, stamp=0, startX=0, startY=0;
   const gap=()=>{
@@ -90,37 +99,53 @@ export function gestures(canvas,camera,{tap,begin,wake}){
     return Math.max(4,Math.hypot(a.x-b.x,a.y-b.y));
   };
   function start(e) {
-    if(e.button!==0 || pointers.size>=2)return;
+    if((e.button!==0 && e.button!==2) || pointers.size>=(camera.mode==='paper'?1:2))return;
     e.preventDefault();
     begin();
     if(pointers.size===0){
       stamp=performance.now(); tapId=e.pointerId;
       startX=e.clientX; startY=e.clientY;
     } else tapId=null;
-    pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
+    pointers.set(e.pointerId,{x:e.clientX,y:e.clientY,pan:e.button===2||e.shiftKey});
     try { canvas.setPointerCapture(e.pointerId); } catch {}
   }
   function move(e) {
     const p=pointers.get(e.pointerId);
     if(!p)return;
-    if(e.pointerType==='mouse' && !(e.buttons&1)){end(e);return;}
+    if(e.pointerType==='mouse' && !(e.buttons&3)){end(e);return;}
     e.preventDefault();
     const dx=e.clientX-p.x, dy=e.clientY-p.y;
     if(Math.hypot(startX-e.clientX,startY-e.clientY)>6)tapId=null;
     const oldGap=pointers.size===2?gap():0;
     p.x=e.clientX; p.y=e.clientY;
-    if(oldGap) camera.zoom(oldGap/gap());
+    const w=canvas.clientWidth,h=canvas.clientHeight;
+    if(camera.mode==='paper'){
+      const range=Math.max(50,Math.min(w,h)*.204);
+      stick(clamp((p.x-startX)/range,-1,1),clamp((startY-p.y)/range,-1,1));
+    }else if(oldGap){
+      // Diferencial del centroide. El otro contacto se conserva como ancla.
+      const newGap=gap();
+      // El punto bajo el centro del pellizco conserva su posición en pantalla.
+      const [a,b]=pointers.values(), ratio=oldGap/newGap;
+      const sx=(a.x+b.x-w)*.5, sy=(a.y+b.y-h)*.5;
+      const distance=camera.goal.distance;
+      camera.zoom(ratio);
+      const scale=camera.goal.distance/distance;
+      camera.pan((dx*.5+sx*(scale-1))/scale,(dy*.5+sy*(scale-1))/scale,w,h);
+    }else if(p.pan||e.shiftKey)camera.pan(dx,dy,w,h);
     else camera.drag(dx,dy,canvas.clientWidth,canvas.clientHeight);
     wake();
   }
   function end(e){
     if(!pointers.delete(e.pointerId))return;
+    if(camera.mode==='paper')stick(0,0);
     if(e.type==='pointerup' && e.pointerId===tapId && performance.now()-stamp<400)tap();
     tapId=null;
     wake();
   }
   function clear(){
     pointers.clear();
+    stick(0,0);
     tapId=null;
   }
   canvas.addEventListener('pointerdown',start);

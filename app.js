@@ -1,13 +1,20 @@
 import {createRenderer,loadVolume,profiles} from './renderer.js';
 import {Camera,gestures} from './camera.js';
 
+import {Air,defaults,familyNames,lights} from './air.js';
+import {Glider,Lens} from './flight.js';
+import {Soundscape} from './audio.js';
+import {environmentMenu,titles} from './settings.js';
+
 const $ = id=>document.getElementById(id);
 const canvas=$('sky'), ui=$('ui'), loader=$('loading');
 const modeButtons=[...document.querySelectorAll('[data-mode]')];
 const profileButtons=[...document.querySelectorAll('[data-profile]')];
-const camera=new Camera();
+const camera=new Camera(), plane=new Glider(), lens=new Lens(), sound=new Soundscape();
+let settings=defaults(), air, busy=false, lite=false;
+let dismissTimer=0;
 let gl, renderer, data, lost=false, playing=true, quality=1, request=0;
-let last=0, airTime=0, idleFrames=0, toastTimer;
+let last=0, idleFrames=0, toastTimer;
 let aspect=1, width=1, height=1, resizeNeeded=true;
 let pixelBudget=profiles[quality].pixels, cooldown=0, slow=0, fast=0;
 let frames=0, elapsed=0, ready=false, pendingSync=null;
@@ -21,7 +28,7 @@ function message(text){
 }
 function fail(error){
   console.error('NIMBUS LAB',error);
-  ready=false;
+  ready=false; sound.quiet();
   loader.hidden=false;
   loader.classList.remove('ready');
   loader.classList.add('failed');
@@ -30,7 +37,7 @@ function fail(error){
 }
 $('retry').onclick=()=>location.reload();
 function schedule(){
-  if(!request && ready && !lost && !document.hidden)request=requestAnimationFrame(frame);
+  if(!request && ready && !busy && !lost && !document.hidden)request=requestAnimationFrame(frame);
 }
 function wake(){
   idleFrames=0;
@@ -42,6 +49,7 @@ function resetTimings(){
   cooldown=performance.now()+2400;
 }
 function resetResolution(){
+  lite=false;
   pixelBudget=profiles[quality].pixels;
   resizeNeeded=true;
   resetTimings();
@@ -59,21 +67,37 @@ function fit(){
   renderer.resize(width,height);
   $('resolution').textContent=width+' × '+height;
   resizeNeeded=false;
+  diagnostic();
+}
+function diagnostic(){
+  const pct=Math.round(Math.sqrt(width*height/(canvas.width*canvas.height))*100);
+  $('adaptive').textContent=(lite?'Efectos reducidos':'Completa')+' · '+pct+'%';
+  $('volumes').textContent=air?.ocean?'2 · océano + nube':'1';
+  $('waterRow').hidden=!plane.active;
+  $('water').textContent=lens.count+' · '+(lens.cover*100).toFixed(1)+'%';
 }
 function adapt(now,ms){
   // Medimos la cadencia de fotogramas entregados, no el tiempo de envío a GL.
   const cfg=profiles[quality];
   frames++; elapsed+=ms;
   if(elapsed<750)return;
+  diagnostic();
   const fps=1000*frames/elapsed;
   $('fps').textContent=fps.toFixed(1)+' FPS';
   $('ms').textContent=(elapsed/frames).toFixed(1)+' ms';
   frames=elapsed=0;
-  if(!playing || now<cooldown || camera.sunMoving)return;
+  if(!playing || now<cooldown || camera.sunMoving || !$('studio').hidden)return;
   slow=fps<cfg.target*.86 ? slow+1 : 0;
   fast=fps>Math.min(57,cfg.target*1.29) ? fast+1 : 0;
   // Umbral y persistencia asimétricos. Una subida cuesta más que una bajada.
   if(slow<2 && fast<6)return;
+  if((slow>=2&&!lite)||(fast>=6&&lite&&pixelBudget>=Math.min(cfg.pixels,canvas.width*canvas.height)*.96)){
+    lite=slow>=2;
+    slow=fast=0;
+    cooldown=now+3100;
+    diagnostic();
+    return;
+  }
   const max=Math.min(cfg.max,canvas.width*canvas.height);
   const next=Math.min(max,Math.max(Math.min(max,cfg.min),pixelBudget*(slow>=2 ? .815 : 1.14)));
   if(Math.abs(next-pixelBudget)>pixelBudget*.025){
@@ -85,7 +109,7 @@ function adapt(now,ms){
 }
 function frame(now){
   request=0;
-  if(!ready || lost || document.hidden)return;
+  if(!ready || busy || lost || document.hidden)return;
   const delta=last?now-last:16.67;
   if(last && delta<14.2){schedule();return;}
   try {
@@ -98,20 +122,35 @@ function frame(now){
     }
     if(resizeNeeded)fit();
     const dt=Math.min(.075,delta/1000);
-    if(playing)airTime+=dt;
-    camera.update(dt,aspect,playing);
+    const running=playing&&(!plane.active||$('studio').hidden);
+    if(running)air.advance(dt);
+    camera.update(dt,aspect,running);
+    if(plane.active){
+      plane.update(dt,aspect,camera,air,running);
+      if(running)lens.advance(dt,plane,air,aspect,lite);
+    }
+    if(running&&sound.enabled){
+      try{sound.update(air,plane,camera);}
+      catch(e){
+        console.warn('Audio',e);
+        sound.enabled=false;
+        $('sound').checked=false;
+        message('Audio interrumpido');
+      }
+    }
     const sunInMotion=camera.sunMoving;
     if(sunWasMoving && !sunInMotion)renderer.reset();
     sunWasMoving=sunInMotion;
-    renderer.render(camera,airTime,quality,camera.moving,sunInMotion);
+    renderer.render(camera,air,quality,plane,lens,lite);
     pendingSync=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0);
     if(last && delta>0 && delta<1000)adapt(now,delta);
     last=now;
     if(!loader.classList.contains('ready')){
       loader.classList.add('ready');
-      setTimeout(()=>{if(ready&&!lost)loader.hidden=true;},550);
+      clearTimeout(dismissTimer);
+      dismissTimer=setTimeout(()=>{if(ready&&!lost&&!busy)loader.hidden=true;},550);
     }
-    if(camera.moving || sunInMotion || playing)idleFrames=0;
+    if(camera.moving || sunInMotion || running)idleFrames=0;
     else idleFrames++;
     if(idleFrames<18) schedule();
     else {
@@ -121,11 +160,15 @@ function frame(now){
   }catch(e){if(!lost && !gl.isContextLost())fail(e);}
 }
 
-function showPanels(menu=false){
+const toggleEnvironment=environmentMenu(sound,()=>settings,applySettings,()=>{showPanels();wake()},message);
+function showPanels(menu=false,studio=false){
+  const wasOpen=!$('studio').hidden;
+  toggleEnvironment(studio);
+  if(wasOpen||studio)wake();
   $('qualities').hidden=!menu;
-  $('metrics').hidden=menu||!wantStats;
+  $('metrics').hidden=menu||studio||!wantStats;
   $('quality').setAttribute('aria-expanded',String(menu));
-  $('stats').setAttribute('aria-expanded',String(!menu && wantStats));
+  $('stats').setAttribute('aria-expanded',String(!menu && !studio && wantStats));
   $('toast').hidden=true;
 }
 function hide(value){
@@ -135,13 +178,28 @@ function hide(value){
   if(value)message('Toca la pantalla para ver los controles');
 }
 function chooseMode(mode,notify=true){
+  const paper=mode==='paper',changed=paper!==plane.active;
+  if(ready&&changed)transition();
+  clearInput();
+  plane.release();
+  if(paper&&!plane.active&&air){
+    plane.launch(air);
+    if(!playing)setPlaying(true);
+  }else if(!paper)plane.active=false;
+  if(changed){
+    lens.clear();renderer?.reset();resetTimings();
+  }
+  ui.classList.toggle('flying',paper);
+  $('view').hidden=!paper;
+  viewLabel();
   camera.select(mode);
+  diagnostic();
   canvas.dataset.mode=mode;
   for(const btn of modeButtons)btn.setAttribute('aria-pressed',String(btn.dataset.mode===mode));
   showPanels();
   if(notify && !wantStats){
     if(mode==='fly'&&!playing)message('Pulsa reproducir para iniciar el vuelo');
-    else message({orbit:'Arrastra para girar · Pellizca para acercar',sun:'Arrastra para mover el Sol',fly:'Vuelo guiado · Arrastra para dirigir'}[mode]);
+    else message({orbit:'Gira con un dedo · Mueve y acerca con dos',sun:settings.light===5?'Arrastra para mover la Luna':'Arrastra para mover el Sol',fly:'Vuelo guiado · Arrastra para dirigir',paper:'Paper Flight · Arrastra para pilotar'}[mode]);
   }
   wake();
 }
@@ -156,6 +214,7 @@ function chooseProfile(index){
 }
 function setPlaying(value){
   playing=value;
+  if(!playing){clearInput();plane.release();sound.quiet();}
   const title=value?'Pausar':'Reanudar';
   $('toggle').setAttribute('aria-label',title);
   $('toggle').title=title;
@@ -164,14 +223,94 @@ function setPlaying(value){
   showPanels();
   wake();
 }
+function viewLabel(){
+  const ext=plane.active&&plane.targetView===1;
+  $('view').setAttribute('aria-pressed',String(ext));
+  $('lensName').textContent=ext?'3ª':'1ª';
+}
+function changeView(){
+  if(!plane.active)return;
+  plane.toggle();viewLabel();renderer?.reset();wake();
+}
+function transition(){
+  if(!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
+    canvas.animate?.([{opacity:.57},{opacity:1}],{duration:380,easing:'ease-out'});
+}
+function setLight(instant){
+  const [,az,alt]=lights[settings.light];
+  camera.goal.az=az;camera.goal.alt=alt;
+  if(instant){camera.current.az=az;camera.current.alt=alt;}
+}
 function reset(){
-  clearInput();
-  airTime=0;
-  camera.reset();
-  renderer?.reset();
-  chooseMode('orbit',false);
+  if(!ready||busy)return;
+  const paper=plane.active;
+  plane.active=false;
+  clearInput();lens.clear();sound.quiet();
+  camera.reset();air.reset();setLight(true);
+  renderer.reset();
+  chooseMode(paper?'paper':'orbit',false);
   setPlaying(true);
 }
+function labels(){
+  const name=familyNames[settings.family];
+  $('sceneName').textContent=settings.scene!=='studio'?titles[settings.scene]:settings.family==='original'?'Cúmulo':name.replace('Cumulus ','C. ');
+  $('timeName').textContent=lights[settings.light][0];
+  $('scene').title=titles[settings.scene]+' · '+name+' · '+$('timeName').textContent;
+}
+function status(text){if(!lost)$('status').textContent=text;}
+async function applySettings(next,home=false){
+  if(busy||lost||!ready)return;
+  const generate=settings.number!==next.number||settings.family!==next.family;
+  const restart=generate||settings.scene!==next.scene||home;
+  const previousLight=settings.light;
+  const mode=home?'orbit':camera.mode;
+  const wasExternal=plane.active&&plane.targetView;
+  showPanels();
+  clearInput();plane.release();sound.quiet();
+  try{
+    if(generate){
+      busy=true;
+      clearTimeout(dismissTimer);
+      loader.hidden=false;
+      loader.classList.add('preparing');loader.classList.remove('ready');
+      $('sceneTitle').textContent=next.scene==='studio'?familyNames[next.family]:titles[next.scene];
+      status('Preparando el campo de densidad…');
+      const nextData=await loadVolume(next,status);
+      status('Actualizando el volumen…');
+      if(!lost)renderer.replace(nextData);
+      data=nextData;
+    }
+    settings=next;
+    labels();
+    if(restart){
+      if(!generate)transition();
+      air=new Air(data,settings);lens.clear();plane.active=false;
+      camera.reset();setLight(true);
+      chooseMode(mode,false);
+      if(wasExternal&&plane.active)changeView();
+      setPlaying(true);
+    }else{
+      air.settings=settings;
+      if(previousLight!==settings.light){transition();setLight(false);}
+      if(!settings.flashes||!air.storm){air.bolt[3]=air.thunder=0;air.flashAge=100;}
+    }
+    renderer?.reset();resetTimings();diagnostic();
+  }catch(error){
+    console.error(error);
+    if(!lost)message('No se pudo preparar la nube. Se conserva la escena anterior.');
+  }finally{
+    busy=false;
+    if(!lost&&!renderer)initialize();
+    wake();
+  }
+}
+$('scene').onclick=()=>{
+  if(!ready||busy)return;
+  const opening=$('studio').hidden;
+  showPanels(false,opening);
+  if(opening){clearInput();plane.release();if(plane.active)sound.quiet();}
+};
+$('view').onclick=changeView;
 for (const b of modeButtons)b.onclick=()=>chooseMode(b.dataset.mode);
 for (const b of profileButtons)b.onclick=()=>chooseProfile(+b.dataset.profile);
 $('toggle').onclick=()=>setPlaying(!playing);
@@ -182,17 +321,27 @@ $('stats').onclick=()=>{wantStats=$('metrics').hidden;showPanels();};
 
 const clearInput=gestures(canvas,camera,{
   begin:()=>{showPanels();},
+  stick:(x,y)=>plane.stick(x,y),
   tap:()=>{if(ui.classList.contains('gone'))hide(false);},
   wake
 });
 window.addEventListener('keydown',e=>{
   if(e.ctrlKey||e.altKey||e.metaKey)return;
   if(e.key==='Escape'){hide(false);return;}
-  if(!ready || e.repeat)return;
-  if(e.key.toLowerCase()==='h')hide(!ui.classList.contains('gone'));
-  if(e.key.toLowerCase()==='r')reset();
+  if(!ready||busy||e.repeat||!$('studio').hidden)return;
+  const key=e.key.toLowerCase();
+  if(key==='h')hide(!ui.classList.contains('gone'));
+  if(key==='r')reset();
+  if(key==='c')changeView();
+  if(plane.active && ['w','a','s','d','arrowleft','arrowright','arrowup','arrowdown'].includes(key)){
+    e.preventDefault();plane.keys.add(key);
+  }
   if(e.code==='Space' && e.target.tagName!=='BUTTON'){e.preventDefault();setPlaying(!playing);}
 });
+window.addEventListener('keyup',e=>plane.keys.delete(e.key.toLowerCase()));
+window.addEventListener('pointerup',()=>sound.resume(),{passive:true});
+window.addEventListener('blur',()=>plane.release());
+window.addEventListener('pagehide',()=>{plane.release();sound.quiet()});
 function invalidate(){
   resizeNeeded=true;
   resetTimings();
@@ -203,22 +352,24 @@ window.visualViewport?.addEventListener('resize',invalidate);
 window.addEventListener('pageshow',invalidate);
 document.addEventListener('visibilitychange',()=>{
   if(document.hidden){
+    plane.release();sound.quiet();
     cancelAnimationFrame(request); request=0;
   }else invalidate();
 });
 canvas.addEventListener('webglcontextlost',e=>{
   e.preventDefault();
-  lost=true;ready=false;
+  lost=true;ready=false;plane.release();sound.quiet();
   cancelAnimationFrame(request); request=0;
   renderer=null; pendingSync=null;
   loader.hidden=false;
   loader.classList.remove('ready');
+  $('sceneTitle').textContent='NIMBUS LAB · AERIS';
   $('status').textContent='Recuperando el renderizador…';
   clearInput();
   setTimeout(()=>{if(lost)$('retry').hidden=false;},5500);
 });
 function initialize(){
-  if(lost || !data || ready)return;
+  if(lost || busy || !data || ready)return;
   try{
     renderer=createRenderer(gl,data);
     ready=true;
@@ -252,7 +403,11 @@ async function start(){
   try{
     gl=canvas.getContext('webgl2',{alpha:false,depth:false,stencil:false,antialias:false,preserveDrawingBuffer:false});
     if(!gl)throw Error('WebGL 2 no disponible');
-    data=await loadVolume();
+    data=await loadVolume(settings,status);
+    air=new Air(data,settings);
+    labels();
+    status('Preparando la iluminación…');
+    await new Promise(resolve=>setTimeout(resolve,0));
     initialize();
   }catch(e){fail(e);}
 }

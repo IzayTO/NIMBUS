@@ -1,8 +1,8 @@
 {
   "id": "./",
-  "name": "NIMBUS LAB",
+  "name": "NIMBUS LAB · AERIS",
   "short_name": "Nimbus",
-  "description": "Experimento interactivo de luz y nubes volumétricas.",
+  "description": "Exploración de nubes volumétricas y vuelo en avión de papel.",
   "lang": "es-MX",
   "start_url": "./",
   "scope": "./",
