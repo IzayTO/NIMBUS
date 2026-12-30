@@ -1,3 +1,4 @@
+import {wakeVS,wakeFS} from './vortices.js';
 import {Prism,prismVS,prismFS,MAX_GHOSTS} from './optics.js';
 import {lensVS,lensFS,DROP_LIMIT} from './water.js';
 import {MAX_SEGMENTS,SLOT_COUNT} from './lightning.js';
@@ -154,7 +155,7 @@ export function createRenderer(gl,data) {
   }
   const atlases = [[96,60,8,6],[168,108,12,7]];
   const maps = atlases.map(([w,h,n,m])=>surface(gl,w*n,h*m,true));
-  const prevView=new Float32Array(9), prevEye=new Float32Array(3);
+  const prevView=new Float32Array(9), prevEye=new Float32Array(3), prevFov=new Float32Array(2);
   const lastSun=new Float32Array([2,2,2]);
   let buffers=[], read=0, frame=0, oldQuality=-1, oldMap=-1, history=0;
   const start=(p,f)=>{
@@ -334,15 +335,17 @@ export function createRenderer(gl,data) {
     paper.tex('uInk',4,sheet?ink:maps[0].tex);
     paper.i('uPainted',sheet?1:0);
   }
-  function paperField(map,slots){
-    paper.tex('uField',0,grid);paper.tex('uNoise',1,detail);
-    paper.tex('uShadow',2,maps[map].tex);
-    paper.tex('uRadiance',3,slots?illumination.tex:maps[0].tex);
-    paper.i('uSlots',slots);paper.i('uCount',slots);
+  function paperField(pass,map,slots){
+    pass.tex('uField',0,grid);pass.tex('uNoise',1,detail);
+    pass.tex('uShadow',2,maps[map].tex);
+    pass.tex('uRadiance',3,slots?illumination.tex:maps[0].tex);
+    pass.i('uSlots',slots);if(pass===paper)pass.i('uCount',slots);
   }
   function drawSheet(){
     gl.enable(gl.DEPTH_TEST);
     gl.drawArrays(gl.TRIANGLES,0,paperVertices);
+  }
+  function presentSheet(){
     gl.disable(gl.DEPTH_TEST);
     gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,null);
     const w=layer.width,h=layer.height;
@@ -365,36 +368,75 @@ export function createRenderer(gl,data) {
     paper.v2('uFlex',.02,.02);paper.v2('uTwist',0,0);
     paper.v3('uSun',[-.39,.79,.47]);paper.v3('uKey',[.88,.84,.78]);paper.v3('uFill',[1.48,1.49,1.64]);
     paper.v4('uPaper',[1,0,0,0]);paper.i('uFogSteps',0);
-    paperField(0,0);bindSheet(sheet);drawSheet();
+    paperField(paper,0,0);bindSheet(sheet);drawSheet();presentSheet();
+  }
+  // El papel y las estelas leen los mismos campos en el mismo instante.
+  function airUniforms(pass,camera,air,light,map,quality,lite){
+    paperField(pass,map,span);
+    pass.m3('uCamera',camera.basis);
+    pass.v2('uFov',camera.fov[0],camera.fov[1]);
+    pass.v2('uScreen',layer.width,layer.height);
+    pass.v3('uEye',camera.eye);pass.v3('uDrift',air.drift);
+    pass.v3('uWaves',waves);pass.v4('uAtlas',atlases[map]);
+    pass.v2('uLife',air.growth,air.fading);pass.v4('uEvolution',air.evolution);
+    pass.f('uExposure',light[8]);
+    if(span){
+      pass.v4('uGrid',grids[lite?0:quality]);
+      pass.v4('uHeads[0]',heads);pass.v4('uAxes[0]',axes);
+      pass.v4('uHues[0]',hues);
+    }
+    pass.v3('uSun',camera.sun);pass.v3('uKey',key);pass.v3('uFill',light[4]);
+  }
+  let vapor=null,stripVAO=null,stripBuffer=null;
+  function drawVortices(wake,camera,air,light,map,quality,lite,follow){
+    const vertices=wake.pack(camera);
+    if(!vertices)return;
+    if(!vapor){
+      vapor=compile(gl,wakeFS,wakeVS);
+      stripVAO=gl.createVertexArray();
+      stripBuffer=gl.createBuffer();
+      gl.bindVertexArray(stripVAO);
+      gl.bindBuffer(gl.ARRAY_BUFFER,stripBuffer);
+      gl.bufferData(gl.ARRAY_BUFFER,wake.buffer.byteLength,gl.DYNAMIC_DRAW);
+      for(let i=0;i<2;i++){
+        gl.enableVertexAttribArray(i);
+        gl.vertexAttribPointer(i,4,gl.FLOAT,false,32,16*i);
+      }
+    }else{
+      gl.bindVertexArray(stripVAO);
+      gl.bindBuffer(gl.ARRAY_BUFFER,stripBuffer);
+    }
+    gl.bufferSubData(gl.ARRAY_BUFFER,0,wake.buffer,0,vertices*8);
+    gl.useProgram(vapor.program);
+    airUniforms(vapor,camera,air,light,map,quality,lite);
+    vapor.i('uSteps',lite?4:5+2*quality);
+    vapor.f('uAttenuation',.73-.08*ramp(0,1,follow));
+    // La profundidad ya contiene los pliegues opacos. Las dos cintas
+    // semitransparentes sólo leen esa profundidad, sin taparse entre sí.
+    gl.depthMask(false);
+    gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
+    if(wake.a)gl.drawArrays(gl.TRIANGLE_STRIP,0,wake.a);
+    if(wake.b)gl.drawArrays(gl.TRIANGLE_STRIP,wake.a,wake.b);
+    gl.disable(gl.BLEND);gl.depthMask(true);
+    gl.bindVertexArray(null);gl.bindBuffer(gl.ARRAY_BUFFER,null);
   }
   function aircraft(camera,air,p,lens,light,map,quality,lite){
     const w=layer.width,h=layer.height;
     start(paper,layer);
     gl.clear(gl.DEPTH_BUFFER_BIT);
-    paperField(map,span);bindSheet(art);
-    paper.m3('uModel',p.axes);paper.m3('uCamera',camera.basis);
-    paper.v3('uOffset',p.offset);paper.v2('uFlex',p.flex[0],p.flex[1]);
-    paper.v2('uFov',camera.fov[0],camera.fov[1]);
-    paper.v2('uTwist',p.twist[0],p.twist[1]);
-    paper.v2('uScreen',w,h);
-    paper.v3('uEye',camera.eye);paper.v3('uDrift',air.drift);
     waves[0]=.018*Math.sin(air.age*.17);waves[1]=.018*Math.sin(air.age*.28);
     waves[2]=.018*(Math.cos(air.age*.21)-1);
-    paper.v3('uWaves',waves);paper.v4('uAtlas',atlases[map]);
-    paper.v2('uLife',air.growth,air.fading);paper.v4('uEvolution',air.evolution);
-    paper.i('uQuality',quality);paper.f('uExposure',light[8]);
-    paper.i('uFogSteps',4+quality*2+Math.round((3+quality)*p.follow));
-    if(span){
-      paper.v4('uGrid',grids[lite?0:quality]);
-      paper.v4('uHeads[0]',heads);paper.v4('uAxes[0]',axes);
-      paper.v4('uHues[0]',hues);
-    }
     key.set(light[3]);
     if(air.settings.light===0){
       const blend=ramp(-.10,.58,camera.sun[1]);
       key[1]=.44+.503*blend;key[2]=.1+.74*blend;
     }
-    paper.v3('uSun',camera.sun);paper.v3('uKey',key);paper.v3('uFill',light[4]);
+    airUniforms(paper,camera,air,light,map,quality,lite);bindSheet(art);
+    paper.m3('uModel',p.axes);
+    paper.v3('uOffset',p.offset);paper.v2('uFlex',p.flex[0],p.flex[1]);
+    paper.v2('uTwist',p.twist[0],p.twist[1]);
+    paper.i('uQuality',quality);
+    paper.i('uFogSteps',4+quality*2+Math.round((3+quality)*p.follow));
     paperLighting[0]=p.sun;
     paperLighting[1]=p.moist;
     if(span)flightLights(air,camera,p);
@@ -403,6 +445,8 @@ export function createRenderer(gl,data) {
     paperLighting[3]=p.follow;
     paper.v4('uPaper',paperLighting);
     drawSheet();
+    if(p.wake&&air.settings.vortices)drawVortices(p.wake,camera,air,light,map,quality,lite,p.follow);
+    presentSheet();
     if(!lens.count)return;
     start(lensPass,null);
     const m=camera.basis, l=camera.sun;
@@ -498,6 +542,9 @@ export function createRenderer(gl,data) {
     scene.i('uQuality',quality);
     scene.v2('uSize',w,h);
     scene.v2('uFov',fov[0],fov[1]);
+    // La reproyección usa la óptica del fotograma al que se vuelve.
+    if(!history)prevFov.set(fov);
+    scene.v2('uPreviousFov',prevFov[0],prevFov[1]);
     scene.v3('uEye',eye); scene.v3('uSun',sun);
     scene.m3('uCamera',basis);
     scene.v3('uPreviousEye',prevEye); scene.m3('uPreviousView',prevView);
@@ -521,7 +568,7 @@ export function createRenderer(gl,data) {
     if(active)aircraft(camera,air,plane,lens,lighting,map,quality,lite);
     if(ghostsVisible)optics(ghostsVisible);
     read=1-read;
-    prevEye.set(eye);
+    prevEye.set(eye);prevFov.set(fov);
     for(let i=0;i<3;i++) for(let j=0;j<3;j++) prevView[i*3+j]=basis[j*3+i];
     frame=(frame+1)%4096;
     history=Math.min(history+1,30);
@@ -537,6 +584,7 @@ export function createRenderer(gl,data) {
     history=frame=0; oldMap=-1;versions.fill(-1);
   }
   return {resize,render,replace,preview,setArt,reset(){history=frame=0;},dispose(){
+    if(vapor){gl.deleteBuffer(stripBuffer);gl.deleteVertexArray(stripVAO);gl.deleteProgram(vapor.program);}
     if(opticalPass){ghosts.dispose();gl.deleteProgram(opticalPass.program);}
     setArt(null);releaseElectric();for(const batch of channels)batch.dispose();drops.dispose();discardLayer();
     for(const b of [...buffers,...maps]) b.dispose();

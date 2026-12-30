@@ -443,7 +443,7 @@ canvas.addEventListener('webglcontextlost',e=>{
   renderer=null; pendingSync=null;
   loader.hidden=false;
   loader.classList.remove('ready');
-  $('sceneTitle').textContent='NIMBUS LAB · PRISM';
+  $('sceneTitle').textContent='NIMBUS LAB · PRISM 1.1';
   $('status').textContent='Recuperando el renderizador…';
   clearInput();
   setTimeout(()=>{if(lost)$('retry').hidden=false;},5500);

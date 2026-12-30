@@ -9,7 +9,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="description" content="Explora nubes volumétricas y atraviesa el cielo en un avión de papel.">
-  <title>NIMBUS LAB · PRISM</title>
+  <title>NIMBUS LAB · PRISM 1.1</title>
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="apple-touch-icon" href="./icon-192.png">
   <link rel="icon" type="image/png" href="./icon-192.png">
@@ -101,7 +101,7 @@
         </footer>
       </div>
       <section id="studio" aria-label="Atmósfera" class="glass" hidden>
-        <div class="sheetTitle"><h1>Atmósfera</h1><span>PRISM</span></div>
+        <div class="sheetTitle"><h1>Atmósfera</h1><span>PRISM 1.1</span></div>
         <button id="close" aria-label="Cerrar"><svg><use href="#cross"/></svg></button>
         <div class="scenarios" role="group" aria-label="Escenario">
           <button data-scene="studio"><svg><use href="#mark"/></svg>Nube</button>
@@ -167,8 +167,14 @@
             <div class="slider"><div class="activityTitle"><label for="flexibility">Flexibilidad de alas</label><output id="flexibilityValue" for="flexibility"></output></div>
               <input type="range" min="0.5" max="3" step="0.05" value="1.5" id="flexibility">
             </div>
-            <label class="row" id="viewRow" hidden>Vista de Paper<select id="perspective"><option value="0">Primera persona</option><option value="1">Tercera persona</option></select></label>
-            <button id="openPaper" class="restore" aria-haspopup="dialog"><svg><use href="#paper"/></svg>Paper Studio</button>
+            <div class="slider"><div class="activityTitle"><label for="pov">POV · 1ª persona</label><output id="povValue" for="pov"></output></div>
+              <input type="range" min="100" max="120" step="1" value="100" id="pov">
+            </div>
+            <label class="row">Estelas de condensación<input type="checkbox" id="vortices"></label>
+            <div class="paperActions">
+              <label class="row" id="viewRow" hidden>Vista<select id="perspective"><option value="0">1ª persona</option><option value="1">3ª persona</option></select></label>
+              <button id="openPaper" class="restore" aria-haspopup="dialog"><svg><use href="#paper"/></svg>Paper Studio</button>
+            </div>
           </div>
           <div class="page water" id="page-water" role="tabpanel" aria-labelledby="tab-water" hidden>
             <label class="row">Humedad en lente y papel<input type="checkbox" id="waterEnabled" checked></label>
@@ -205,10 +211,11 @@
       <div class="paperDesk">
         <div id="workArea">
           <div id="pageSurface">
-            <canvas id="inkPad" aria-label="Dibuja sobre la hoja"></canvas>
+            <canvas id="inkPad" aria-label="Dibuja con un dedo. Usa dos para ampliar y desplazar. Doble toque para ajustar."></canvas>
             <svg id="unfold" aria-hidden="true"></svg>
           </div>
           <canvas id="planeProof" tabindex="0" hidden aria-label="Vista del avión. Arrastra para girar o usa las flechas."></canvas>
+          <span id="zoomHint" hidden></span>
           <span id="turnHint" hidden>Arrastra para girar</span>
         </div>
         <div id="inkTools">
@@ -240,7 +247,7 @@
     <div id="toast" role="status" hidden></div>
     <div id="loading" role="status">
       <svg><use href="#mark"/></svg>
-      <strong id="sceneTitle">NIMBUS LAB · PRISM</strong>
+      <strong id="sceneTitle">NIMBUS LAB · PRISM 1.1</strong>
       <div class="progress"></div>
       <span id="status">Formando la nube…</span>
       <button id="retry" hidden>Reintentar</button>

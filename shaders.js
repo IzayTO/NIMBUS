@@ -135,7 +135,7 @@ export const volume = header + `
 layout(location=1) out vec4 transientLight;
 uniform sampler2D uShadow, uHistory;
 uniform float uTime, uFrame, uHistoryWeight, uStep;
-uniform vec2 uFov, uSize;
+uniform vec2 uFov, uPreviousFov, uSize;
 uniform vec3 uEye, uPreviousEye;
 uniform mat3 uCamera, uPreviousView;
 uniform int uMaxSteps, uQuality, uAirSteps;
@@ -296,7 +296,7 @@ void main() {
     // Reproyección del centro óptico y rechazo de desoclusiones.
     float depth=meanDist/22.;
     vec3 prev=uPreviousView*(uEye+rd*meanDist-uPreviousEye);
-    vec2 histUV=.5+.5*prev.xy/(max(.01,prev.z)*uFov)-subpixel*.8/uSize;
+    vec2 histUV=.5+.5*prev.xy/(max(.01,prev.z)*uPreviousFov)-subpixel*.8/uSize;
     float valid=step(.01,prev.z)*step(max(abs(histUV.x-.5),abs(histUV.y-.5)),.50);
     vec4 hist=texture(uHistory,histUV);
     float reproj=abs(hist.a-length(prev)/22.);

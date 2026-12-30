@@ -98,6 +98,10 @@ vec3 throughCloud(vec3 paper){
   float back=smoothstep(.36,.99,mu);
   float single=.48*hg(mu,.756)+.24*hg(mu,-.24)+.08;
   float multiple=hg(mu,.34);
+  // Sólo en el trayecto corto hacia el papel. En seguimiento el ojo
+  // queda más lejos de las alas. Integrar menos extinción y dispersión
+  // juntas conserva el detalle de cada pliegue sin aclarar el fondo.
+  float paperExtinction=extinction*mix(.73,.65,smoothstep(0.,1.,uPaper.w));
   float ds=(hit.y-hit.x)/float(uFogSteps), T=1.;
   vec3 L=vec3(0.);
   for(int i=0;i<14;i++){
@@ -131,7 +135,7 @@ vec3 throughCloud(vec3 paper){
     }
     float concentration=1.+(.65*smoothstep(.21,.79,micro)-.325)*
       (1.-smoothstep(.073,.158,distanceToPaper))*smoothstep(.1,.91,rho);
-    float absorb=1.-exp(-extinction*ds*rho*concentration);
+    float absorb=1.-exp(-paperExtinction*ds*rho*concentration);
     L+=T*absorb*source;
     T*=1.-absorb;
   }

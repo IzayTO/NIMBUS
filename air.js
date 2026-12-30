@@ -16,7 +16,7 @@ export const lights=[
 ];
 export const familyNames={original:'Cúmulo V1',humilis:'Cumulus humilis',mediocris:'Cumulus mediocris',congestus:'Cumulus congestus',cumulonimbus:'Cumulonimbus',stratocumulus:'Stratocumulus',altocumulus:'Altocumulus',stratus:'Stratus',cirrus:'Cirrus'};
 export const defaults=()=>({family:'original',number:782531,scene:'studio',light:0,rate:1,optics:true,activity:0,reduced:false,
-  speed:1,flexibility:1.5,size:1,retention:1,flare:false,style:0,intensity:1,
+  pov:1,vortices:false,speed:1,flexibility:1.5,size:1,retention:1,flare:false,style:0,intensity:1,
   bloom:1,reach:1,thickness:1,length:1,wind:1,condensation:1,water:true});
 
 // Mismo filtrado trilineal que WebGL. Las coordenadas son centros de texel.

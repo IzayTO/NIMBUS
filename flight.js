@@ -1,3 +1,4 @@
+import {Vortices} from './vortices.js';
 import {modelScale} from './folds.js';
 import {clamp,ramp} from './air.js';
 
@@ -22,6 +23,7 @@ export class Glider {
     this.active=false;
   }
   launch(air){
+    this.wake?.clear();
     const s=this.current;
     Object.assign(s,makePose());
     // Buscar una columna real de condensación para el primer cruce, incluso
@@ -48,6 +50,7 @@ export class Glider {
     this.cruise=air.settings.speed??1;this.airspeed=this.v*this.cruise;
     this.compliance=air.settings.flexibility??1.5;
     this.acc=this.follow=this.targetView=this.clock=0;
+    this.pov=air.settings.pov??1;
     this.camPitch=this.camBank=this.trailYaw=0;
     this.wetness=this.moist=0;this.sun=1;this.active=true;
     this.release();
@@ -58,6 +61,10 @@ export class Glider {
   step(air){
     const s=this.current, keys=this.keys;
     Object.assign(this.previous,s);
+    if(this.wake){
+      axes(this.axes,s.yaw,s.pitch,s.bank);
+      this.wake.emit(this,air);
+    }
     this.clock+=H;
     const right=+(keys.has('d')||keys.has('arrowright'))-+(keys.has('a')||keys.has('arrowleft'));
     const up=+(keys.has('w')||keys.has('arrowup'))-+(keys.has('s')||keys.has('arrowdown'));
@@ -157,6 +164,9 @@ export class Glider {
     }
   }
   update(dt,aspect,camera,air,playing){
+    if(air.settings.vortices){
+      if(!this.wake)this.wake=new Vortices();
+    }else if(this.wake)this.wake=null;
     if(playing){
       this.acc+=Math.min(dt,.1);
       while(this.acc>=H){this.step(air);this.acc-=H;}
@@ -166,6 +176,8 @@ export class Glider {
     this.flex[0]=p.left;this.flex[1]=p.right;
     this.twist[0]=p.twistL;this.twist[1]=p.twistR;
     axes(this.axes,p.yaw,p.pitch,p.bank);
+    // Fecha de la pose interpolada, no del siguiente paso de física.
+    if(this.wake&&playing)this.wake.advance(this,air,Math.max(0,this.clock-H+this.acc));
     this.follow=damp(this.follow,this.targetView,5.6,dt);
     if(abs(this.follow-this.targetView)<.001)this.follow=this.targetView;
     const follow=ramp(0,1,this.follow);
@@ -175,7 +187,13 @@ export class Glider {
       this.trailYaw=damp(this.trailYaw,p.yaw,7.2,dt);
     }
     const vf=.527+.42*(1-ramp(.43,1.77,aspect))+.07*(this.v-.47);
-    camera.fov[0]=vf*aspect;camera.fov[1]=vf;
+    // El valor es la amplitud lineal del encuadre a igual distancia.
+    // La posición y el brazo de seguimiento dependen sólo del vf original.
+    const desired=clamp(air.settings.pov??1,1,1.2);
+    this.pov=damp(this.pov,desired,19,dt);
+    if(abs(this.pov-desired)<.00012)this.pov=desired;
+    const spread=vf*(1+(this.pov-1)*(1-follow));
+    camera.fov[0]=spread*aspect;camera.fov[1]=spread;
     const sideView=follow*(this.trailYaw-p.yaw);
     const cameraPitch=p.pitch+clamp(this.camPitch-p.pitch,-.085,.085)*(.34+.62*follow)-follow*.158;
     const cameraRoll=(1-.69*follow)*(.43*p.bank+.49*this.camBank);
@@ -196,7 +214,7 @@ export class Glider {
     else if(playing)this.wetness=damp(this.wetness,this.moist,
       this.moist>this.wetness?.89:.098+.13*this.sun+.11*this.airspeed,dt);
     this.sun=damp(this.sun,air.sunlight(p.x,p.y,p.z,camera.sun),8,dt);
-    camera.moving=playing||this.follow!==this.targetView;
+    camera.moving=playing||this.follow!==this.targetView||(follow<1&&this.pov!==desired);
     return camera.moving;
   }
 }

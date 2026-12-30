@@ -1,32 +1,23 @@
-# NIMBUS LAB · PRISM
+# NIMBUS LAB · PRISM 1.1
 
-Basado en TEMPEST del repositorio IzayTO/NIMBUS, revisión `b69ed53`. La escena, el vuelo, el dibujo y el audio se procesan en el dispositivo con WebGL 2, Canvas 2D y Web Audio.
+Actualización de PRISM sobre la revisión `738abbb` de IzayTO/NIMBUS. Funciona en el dispositivo con WebGL 2, Canvas 2D y Web Audio.
 
-## Instalación
+## Uso
 
-Sube el contenido descomprimido a GitHub Pages con `index.html` en la raíz. Para probar en una computadora, ejecuta `python3 -m http.server 8000` dentro de la carpeta y abre `http://localhost:8000/`. Abrir el HTML directamente desde Archivos impide cargar los módulos y el Worker.
+- **Paper → Vuelo**. El POV de primera persona conserva el encuadre original al 100 % y permite ver un 20 % más de ancho y alto a la misma distancia. El cambio es progresivo. La cámara de seguimiento conserva su perspectiva.
+- **Vuelo → Estelas de condensación**. Están apagadas al inicio. Actívalas y toca el ojo para pasar a tercera persona. Prueba un giro al salir de una zona húmeda durante Hora dorada. En primera persona, las puntas y la trayectoria suelen quedar detrás de la cámara.
+- **Vuelo → Paper Studio → Hoja**. Dibuja con un dedo. Con dos puedes desplazar y ampliar hasta el 500 % en un solo gesto. Un doble toque vuelve a encuadrar la hoja. En escritorio también puedes usar la rueda. El zoom y las guías solo afectan la vista. **Aplicar** guarda la hoja original de 1024 × 825 en IndexedDB bajo el mismo sitio. La flecha de regreso conserva el borrador durante la sesión.
 
-En Safari usa **Compartir → Agregar a inicio**. Abre la app con conexión y espera a que el diagnóstico muestre **Uso sin conexión · Listo**. Si vienes de TEMPEST, deja que se instale la nueva caché, cierra las pestañas y la app, y vuelve a abrirla. El encabezado de Atmósfera identifica la versión PRISM.
+## Decisiones técnicas
 
-## Primer vuelo
+La extinción en el tramo entre la cámara y cada superficie del papel disminuye un 27 % en primera persona y un 35 % en tercera. La absorción y la luz dispersada se integran juntas. Una nube muy densa todavía puede ocultar el avión. El campo de densidad y las muestras del volumen principal se conservan.
 
-- **Vuelo → Paper Studio** abre la hoja. Las zonas sombreadas quedan ocultas. Dibuja con el dedo, cambia a **Avión** y arrastra para revisar las dos caras. **Aplicar** guarda el diseño en este dispositivo. La flecha de regreso conserva el borrador solo durante la sesión.
-- En **Paper**, arrastra para dirigir y toca el ojo para cambiar la cámara. Prueba **Vuelo → Velocidad de vuelo** al 50 % con **Flexibilidad de alas** a 1.5×. El viento y la atmósfera mantienen su propio reloj.
-- En **Agua**, ajusta por separado condensación, tamaño y permanencia. Para ver el agua a contraluz al salir de la nube, prueba 100 %, 1.25× y 3×. La humedad se forma al atravesar vapor. La permanencia ralentiza la evaporación y aumenta la adherencia, aunque el aire aún puede desprender las gotas.
-- En **Luz**, activa **Destellos de lente** y elige Natural, Prismatic, Aperture, Anamorphic o Vintage. Usa **Sun** para sacar el Sol del borde de la nube. Los reflejos empiezan apagados. **Rayos → Reducir destellos** suprime los reflejos eléctricos de lente y limita la intensidad óptica.
-- El dado superior cambia únicamente la semilla. Las pestañas conservan los ajustes al cambiar la formación. **Original V1** restablece la escena. Para quitar el dibujo usa **Restaurar papel original** y confirma con **Aplicar**.
+Cada punta deformada emite una cinta de hasta 80 segmentos en coordenadas del mundo. El viento desplaza el vapor ya emitido. La humedad, la velocidad y las maniobras modulan su forma y duración. Es una aproximación visual. La iluminación y la oclusión se estiman por nodo con los campos existentes. Se reutiliza la profundidad del papel antes de la refracción del agua y los reflejos de lente. El efecto añade como máximo dos llamadas de dibujo y ninguna al desactivarlo.
 
-## Decisiones y límites
+## Instalación y comprobaciones
 
-- El shader del papel integra absorción, dispersión y luz eléctrica solo entre la cámara y cada fragmento deformado. Comparte el volumen y los atlas de TEMPEST. Usa de 4 a 13 muestras según perfil y cámara. Las alas, el agua y los reflejos se componen fuera del historial de la nube.
-- Los pliegues y las guías comparten un despliegue geométrico del modelo en reposo. La vista previa usa el mismo contexto WebGL y detiene la escena. Se guarda una hoja de 1024 × 825 en IndexedDB y se mantienen hasta 36 acciones en memoria. El almacenamiento depende del navegador y del origen. Borrar los datos del sitio elimina el dibujo.
-- La visibilidad directa se estima con 5, 9 o 17 rayos sobre el disco luminoso. Los reflejos son procedurales y se dibujan juntos después de la refracción. Se elige como máximo un tramo eléctrico visible por fotograma. La iluminación difusa de tormenta por sí sola no genera reflejos directos.
-- La cobertura de agua es una estimación geométrica. Con ajustes extremos se limita la aparición de gotas nuevas y la huella óptica. Se conservan los tres perfiles y la resolución adaptativa del volumen principal.
+Sube el contenido del ZIP con `index.html` en la raíz a GitHub Pages. Para probar en local usa `python3 -m http.server 8000` y abre `http://localhost:8000/`. La primera carga requiere conexión. Espera a que el diagnóstico indique **Uso sin conexión · Listo**. Si actualizas una instalación, cierra las pestañas y la aplicación tras cargar la nueva caché `prism-4.1.0` y vuelve a abrirla. Borrar los datos del sitio elimina el dibujo.
 
-## Comprobaciones
+Se comprobó la sintaxis de JavaScript y el enlace de los 11 programas de shaders en OpenGL ES con Mesa. Se comparó Hora dorada con PRISM en los tres perfiles. Se comprobaron ambas cámaras, las puntas, la deriva, las inmersiones, el agua y los cinco estilos ópticos. Se probaron gestos simulados y guardado en Chromium integrado en vertical y horizontal. Se simularon la recuperación del contexto y los eventos del Service Worker con recursos locales y el servidor detenido tras la instalación.
 
-En OpenGL ES por software compilaron y enlazaron los diez programas. En una comparación de Hora Dorada a 171 × 125 con los efectos nuevos apagados, el detector no encontró diferencias de color con TEMPEST en los tres perfiles. Se probaron ambas cámaras en aire, cavidad y vapor denso, la cara superior y el reverso, los cinco estilos y la separación temporal de las descargas.
-
-Se comprobaron semillas, vuelo, evaporación, oclusión solar y reducción de destellos con pruebas numéricas. En Chromium integrado se verificaron distribución vertical y horizontal, trazos, historial, guardado y restauración. Se simularon eventos de recuperación WebGL y del Service Worker, incluida la lectura de recursos con el servidor apagado.
-
-Quedan por validar en un iPhone 14 Pro Max el aspecto en movimiento, el borde inferior en modo instalado y el rendimiento sostenido. iOS controla las áreas reservadas al sistema.
+Queda por verificar en un iPhone físico la experiencia táctil, Safari y la PWA instalada, la apariencia final y el rendimiento sostenido.

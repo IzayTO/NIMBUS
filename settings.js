@@ -13,7 +13,7 @@ export function environmentMenu(sound,read,apply,dismiss,message,live,view){
   const levels=['Apagado','Actividad aislada','Muy ocasional','Ocasional','Ligera','Moderada',
     'Activa','Frecuente','Intensa','Muy intensa','Máxima'];
   const multipliers=['bloom','reach','thickness','length','flexibility','size','retention'];
-  const percentages=['wind','condensation','volume','speed','intensity'];
+  const percentages=['wind','condensation','volume','speed','pov','intensity'];
   const sliders=[...multipliers,...percentages];
   let scene,current='cloud';
   try{
@@ -60,7 +60,7 @@ export function environmentMenu(sound,read,apply,dismiss,message,live,view){
     for(const k of ['condensation','size','retention'])$(k).disabled=!on;
   }
   $('flareStyle').onchange=()=>live('style',+$('flareStyle').value);
-  for(const id of ['reduced','optics','waterEnabled','flare']){
+  for(const id of ['reduced','optics','waterEnabled','flare','vortices']){
     $(id).onchange=()=>{
       if(id==='waterEnabled')enableWater($(id).checked);
       live(id==='waterEnabled'?'water':id,$(id).checked);
@@ -88,6 +88,7 @@ export function environmentMenu(sound,read,apply,dismiss,message,live,view){
     seed.value=String(s.number);$('rate').value=String(s.rate);
     $('activity').value=String(s.activity);
     $('reduced').checked=s.reduced;$('optics').checked=s.optics;
+    $('vortices').checked=s.vortices;
     $('waterEnabled').checked=s.water;enableWater(s.water);
     $('flare').checked=s.flare;$('flareStyle').value=String(s.style);
     $('sound').checked=sound.enabled;
