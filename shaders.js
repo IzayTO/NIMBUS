@@ -55,7 +55,21 @@ vec3 encode(vec3 c){return sqrt(c/(1.+c));}
 vec3 decode(vec3 q){return q*q/max(vec3(.003),1.-q*q);}
 `;
 
+// La curva de estudio conserva la energía nula y usa un hombro común
+// parcial para evitar blanquear los colores intensos de forma prematura.
+export const studioFilm=`
+vec3 develop(vec3 c){
+    c=max(vec3(0.),c);
+    float peak=max(c.r,max(c.g,c.b));
+    vec3 shoulder=mix(c,vec3(peak),.18*smoothstep(.28,2.4,peak));
+    vec3 y=c*(1.67*shoulder+.23)/(shoulder*(1.67*shoulder+1.05)+.24);
+    return pow(clamp(y,0.,1.),vec3(.49));
+}
+`;
+
 export const transport=`
+uniform int uLight;
+${studioFilm}
 float depthAt(vec3 p) {
     vec3 tc=fieldUV(p);
     float count=uAtlas.z*uAtlas.w;
@@ -85,6 +99,12 @@ vec3 sunlightAt(float rho,float tau,float single,float multiple,float back,
     float scatter=.55*multiple*exp(-tau*.39)
                 +.28*exp(-tau*.126)+.1*exp(-tau*.047);
     float brightness=(direct+scatter)*(.63+.45*powder);
+    if(uLight>=7){
+        // Sin la dominante del horizonte ni el rebote del suelo de Hora
+        // dorada. El canal verde contiene la apertura local de la bóveda.
+        float openSky=mix(.034,.136,s.g)*(.65+.32*smoothstep(-1.4,1.25,p.y)+.13*detailG);
+        return solar*brightness*(1.03-.32*back)+fillColor*openSky;
+    }
     vec3 ambient=mix(vec3(.048,.038,.051),vec3(.101,.086,.122),s.g);
     ambient*=.62+.37*smoothstep(-1.4,1.25,p.y)+.13*detailG;
     // La base fina recibe luz reflejada desde las capas inferiores.
@@ -144,6 +164,7 @@ ${transport}
 ${atmosphere}
 ${scattering}
 vec3 sky(vec3 rd, float mu, vec3 sunColor) {
+    if(uLight>=7)return studioSky(rd,sunColor);
     float h=rd.y;
     vec3 lower=vec3(.125,.086,.089);
     vec3 horizon=vec3(.31,.213,.15);
@@ -272,9 +293,28 @@ void main() {
     float meanDist=T<.997 ? weightedDepth/max(.003,1.-T) : range;
     vec3 color=radiance+T*bg;
     float haze=(.016+.026*back)*min(meanDist/8.,1.35);
-    color=mix(color,uLight==0?vec3(.67,.47,.36):uHorizon,haze*(1.-T));
-    color+=optics(rd,mu,T,length(rd-uSun));
-    if(aureole>.001 && uAirSteps>0) {
+    if(uLight>=7){
+        // T ya oculta el disco y su corona detrás de cada columna de vapor.
+        // Sin contribución de velo infinito en el espacio negro.
+        haze=uLight==7?0.:haze*.51;
+        color=mix(color,uHorizon,haze*(1.-T));
+        if(any(greaterThan(solar,vec3(0.)))){
+            float theta=length(rd-uSun);
+            vec3 rings=optics(rd,mu,T,theta);
+            if(uLight==7)rings*=smoothstep(.0,.38,1.-T);
+            color+=rings*solar;
+            if(aureole>.001 && uAirSteps>0 && hit.y>hit.x){
+                float end=mix(meanDist,hit.y,T);
+                float shaft=localShafts(rd,hit.x,min(hit.y,end),.5+.82*(jitter-.5));
+                float phase=aureole*(.16+.84*exp(-theta*5.6));
+                color+=solar*(phase*shaft);
+            }
+        }
+    }else{
+        color=mix(color,uLight==0?vec3(.67,.47,.36):uHorizon,haze*(1.-T));
+        color+=optics(rd,mu,T,length(rd-uSun));
+    }
+    if(uLight<7 && aureole>.001 && uAirSteps>0) {
         float extent=mix(meanDist,range+1.8,T);
         float lit=airVisibility(rd,extent,.5+.82*(jitter-.5));
         float phase=.24+.76*exp(-length(rd-uSun)*5.);
@@ -301,6 +341,9 @@ void main() {
     vec4 hist=texture(uHistory,histUV);
     float reproj=abs(hist.a-length(prev)/22.);
     float weight=uHistoryWeight*valid*(1.-smoothstep(.003,.04,reproj));
+    // La reproyección de la nube no puede teñir un rayo que ya ha
+    // abandonado el volumen y el soporte angular del Sol.
+    if(uLight==7 && hit.x>=hit.y && mu<=.955)weight=0.;
     vec3 delta=abs(hist.rgb-code);
     weight*=1.-.72*smoothstep(.134,.41,max(delta.x,max(delta.y,delta.z)));
     // Sólo el primer destino se reproyecta. Una descarga no deja energía
@@ -342,6 +385,8 @@ uniform float uElectricBloom;
 uniform sampler2D uScene, uGlow, uWide;
 uniform vec2 uSize;
 uniform float uSharp;
+uniform int uLight;
+${studioFilm}
 void main(){
     vec2 h=1./uSize;
     vec3 center=texture(uScene,uv).rgb;
@@ -359,6 +404,13 @@ void main(){
     }
     // Curva fílmica con hombro suave y negros ligeramente levantados.
     vec2 q=uv-.5;
+    if(uLight>=7){
+        c=develop(c*(1.13*(1.-.15*dot(q,q))));
+        // El negro de VOID debe sobrevivir también al tramado final.
+        c+=(hash(gl_FragCoord.xy)-.5)*.007*smoothstep(vec3(0.),vec3(.048),c);
+        frag=vec4(c,1.);
+        return;
+    }
     c*=1.13*(1.-.33*dot(q,q));
     c=(c*(1.67*c+.23))/(c*(1.67*c+1.05)+.24);
     c=pow(clamp(c,0.,1.),vec3(.49));

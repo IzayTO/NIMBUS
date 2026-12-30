@@ -213,7 +213,8 @@ void main(){
   vec3 c=uFill*(.13+.32*exp(-tau*.14))+uKey*(1.12+.56*forward)*exp(-tau*.74);
   if(uSlots>0)c+=flash(center.xyz)*.83;
   c*=uExposure;
-  c=pow((c*(1.67*c+.23))/(c*(1.67*c+1.05)+.24),vec3(.49));
+  if(uLight>=7)c=develop(c);
+  else c=pow((c*(1.67*c+.23))/(c*(1.67*c+1.05)+.24),vec3(.49));
   float alpha=ribbon.z*T*abs(center.w)/width;
   tint=vec4(c,alpha*smoothstep(.005,.042,v.z)*(.94+.16*min(1.,forward)));
 }`;

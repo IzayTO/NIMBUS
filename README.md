@@ -1,23 +1,25 @@
-# NIMBUS LAB · PRISM 1.1
+# NIMBUS LAB · SPECTRA
 
-Actualización de PRISM sobre la revisión `738abbb` de IzayTO/NIMBUS. Funciona en el dispositivo con WebGL 2, Canvas 2D y Web Audio.
+Actualización de PRISM 1.1 sobre la revisión `2b7f124` de IzayTO/NIMBUS. Aplicación estática con WebGL 2 y recursos locales.
 
-## Uso
+## Atmósfera → Luz
 
-- **Paper → Vuelo**. El POV de primera persona conserva el encuadre original al 100 % y permite ver un 20 % más de ancho y alto a la misma distancia. El cambio es progresivo. La cámara de seguimiento conserva su perspectiva.
-- **Vuelo → Estelas de condensación**. Están apagadas al inicio. Actívalas y toca el ojo para pasar a tercera persona. Prueba un giro al salir de una zona húmeda durante Hora dorada. En primera persona, las puntas y la trayectoria suelen quedar detrás de la cámara.
-- **Vuelo → Paper Studio → Hoja**. Dibuja con un dedo. Con dos puedes desplazar y ampliar hasta el 500 % en un solo gesto. Un doble toque vuelve a encuadrar la hoja. En escritorio también puedes usar la rueda. El zoom y las guías solo afectan la vista. **Aplicar** guarda la hoja original de 1024 × 825 en IndexedDB bajo el mismo sitio. La flecha de regreso conserva el borrador durante la sesión.
+- **NATURAL** abre con Hora dorada en la primera visita y conserva los siete escenarios originales.
+- **VOID** combina fondo negro, Sol blanco y un rebote local ligeramente frío. Mueve el Sol con **Sun**. Para ver solo las descargas, sube **Rayos → Actividad** y baja **Luz → VOID → Niveles → Intensidad solar** al 0 %. El rebote se extingue con la fuente y entre descargas la escena queda negra. La actividad eléctrica empieza apagada al recargar.
+- **CHROMA** empieza en Lavender. **Vincular colores** deriva un ambiente más suave del tono solar. Desactívalo para ajustar Sol y Ambiente por separado. El círculo multicolor abre el selector personalizado. En **Niveles** puedes regular la fuente, el ambiente, la saturación y el halo. **Óptica** conserva los cinco estilos de PRISM OPTICS.
 
-## Decisiones técnicas
+En la primera visita a un modo se heredan la dirección de la fuente y los ajustes ópticos actuales. Después se guardan por modo en el almacenamiento local del sitio, si está disponible. Cambiar de luz conserva la semilla y la cámara. Paper Studio usa luz neutra en su vista previa para poder reconocer la tinta incluso con el Sol apagado. Durante el vuelo se aplica la iluminación elegida.
 
-La extinción en el tramo entre la cámara y cada superficie del papel disminuye un 27 % en primera persona y un 35 % en tercera. La absorción y la luz dispersada se integran juntas. Una nube muy densa todavía puede ocultar el avión. El campo de densidad y las muestras del volumen principal se conservan.
+## Renderizado
 
-Cada punta deformada emite una cinta de hasta 80 segmentos en coordenadas del mundo. El viento desplaza el vapor ya emitido. La humedad, la velocidad y las maniobras modulan su forma y duración. Es una aproximación visual. La iluminación y la oclusión se estiman por nodo con los campos existentes. Se reutiliza la profundidad del papel antes de la refracción del agua y los reflejos de lente. El efecto añade como máximo dos llamadas de dibujo y ninguna al desactivarlo.
+Los colores pasan de sRGB a luz lineal al editar. La luz directa, el relleno y el cielo intervienen por separado en la dispersión y la composición HDR. Los relámpagos mantienen su propio color. En VOID, los haces se aproximan con la densidad local y el atlas de sombra dentro del presupuesto de muestras de aire. El halo se desvanece con la distancia angular. El historial de color limita los residuos al editar la luz. Se conservan la resolución adaptativa, las muestras de nube y los perfiles originales.
 
-## Instalación y comprobaciones
+## Instalación y pruebas
 
-Sube el contenido del ZIP con `index.html` en la raíz a GitHub Pages. Para probar en local usa `python3 -m http.server 8000` y abre `http://localhost:8000/`. La primera carga requiere conexión. Espera a que el diagnóstico indique **Uso sin conexión · Listo**. Si actualizas una instalación, cierra las pestañas y la aplicación tras cargar la nueva caché `prism-4.1.0` y vuelve a abrirla. Borrar los datos del sitio elimina el dibujo.
+Sube el contenido a GitHub Pages con `index.html` en la raíz. Para probar en local, ejecuta `python3 -m http.server 8000` y abre `http://localhost:8000/`. La primera carga requiere conexión. La caché es `spectra-5.0.0`. Tras actualizar, cierra las pestañas y la PWA del sitio y vuelve a abrirla para activar la nueva versión. Borrar los datos del sitio elimina los ajustes y el diseño guardado.
 
-Se comprobó la sintaxis de JavaScript y el enlace de los 11 programas de shaders en OpenGL ES con Mesa. Se comparó Hora dorada con PRISM en los tres perfiles. Se comprobaron ambas cámaras, las puntas, la deriva, las inmersiones, el agua y los cinco estilos ópticos. Se probaron gestos simulados y guardado en Chromium integrado en vertical y horizontal. Se simularon la recuperación del contexto y los eventos del Service Worker con recursos locales y el servidor detenido tras la instalación.
+- Se validaron JavaScript y los 11 programas GLSL con Mesa OpenGL ES. En pruebas numéricas se comprobó negro RGB cero en cielo vacío, el halo, los cinco estilos, los tonos vinculados e independientes, las descargas y el vuelo con agua.
+- Se compararon los siete escenarios de NATURAL en Balanced y Hora dorada en los tres perfiles con PRISM 1.1 a 171 × 125. La mayor diferencia fue de 2 niveles sobre 255 en Cinematic. En 540 cambios de iluminación con cámara fija se mantuvo el número de pases sin recompilar programas ni crear texturas.
+- Se verificaron los controles en siete tamaños de ventana, el guardado y los cambios de semilla. Se simuló la recuperación del contexto y se comprobó la caché con eventos del Service Worker y el servidor local detenido tras la instalación.
 
-Queda por verificar en un iPhone físico la experiencia táctil, Safari y la PWA instalada, la apariencia final y el rendimiento sostenido.
+Quedan por validar en un iPhone 14 Pro Max físico la apariencia, el tacto, Safari, la PWA instalada y el rendimiento sostenido.

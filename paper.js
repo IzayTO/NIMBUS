@@ -139,6 +139,7 @@ vec3 throughCloud(vec3 paper){
     L+=T*absorb*source;
     T*=1.-absorb;
   }
+  if(uLight>=7)return L+T*paper;
   if(T>.99995)return paper;
   vec2 q=gl_FragCoord.xy/uScreen-.5;
   vec3 hdr=L*(1.13*(1.-.33*dot(q,q))*uExposure)+T*toRadiance(paper);
@@ -199,6 +200,14 @@ void main(){
   }
   float crease=exp(-abs(w-.073)*390.)+exp(-abs(w-.947)*310.);
   vec3 c=base*light*fold*shade*(1.+rough+.36*crease);
+  if(uLight>=7){
+    // La tinta modifica el albedo antes de integrar la radiancia del vapor.
+    // Se conserva el negro real con el Sol apagado, incluso en la fibra.
+    vec2 q=gl_FragCoord.xy/uScreen-.5;
+    vec3 hdr=throughCloud(c*(1.+rough*.46));
+    frag=vec4(develop(hdr*1.13*(1.-.15*dot(q,q))*uExposure),1.);
+    return;
+  }
   c=pow(max(vec3(0.),1.-exp(-1.54*c)),vec3(.48));
   c+=rough*.46;
   frag=vec4(throughCloud(c),1.);

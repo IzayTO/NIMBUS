@@ -145,6 +145,10 @@ vec3 veiling(vec3 rd,float T,float depth){
         float dist=length(rd*max(0.,z)-axis)/radius;
         if(dist>3.||z< -radius)continue;
         float fog=smoothstep(-radius,.48*radius,z)*(1.-smoothstep(.35,3.,dist));
+        if(uLight==7){
+            // Sin niebla de fondo que lleve el destello al hemisferio opuesto.
+            fog*=smoothstep(-.06,.48,z/radius)*(1.-smoothstep(1.16,2.55,dist));
+        }
         float cover=mix(1.,T,smoothstep(-.52*radius,.24*radius,z-depth));
         float phase=.64+.36*max(0.,dot(rd,normalize(axis+vec3(1.e-5))));
         float strength=uLight==5||uLight==4||uLight==6?.34:.147;

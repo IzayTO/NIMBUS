@@ -4,7 +4,8 @@ import {lensVS,lensFS,DROP_LIMIT} from './water.js';
 import {MAX_SEGMENTS,SLOT_COUNT} from './lightning.js';
 import {arcVertex,arcFragment} from './discharge.js';
 import {paperVS,paperFS,paperVertices} from './paper.js';
-import {lights,ramp} from './air.js';
+import {ramp} from './air.js';
+import {lightingFor} from './spectra.js';
 import {vertex, light, volume, glow, finish, charge, electricGlow} from './shaders.js';
 
 export const profiles = [
@@ -157,6 +158,7 @@ export function createRenderer(gl,data) {
   const maps = atlases.map(([w,h,n,m])=>surface(gl,w*n,h*m,true));
   const prevView=new Float32Array(9), prevEye=new Float32Array(3), prevFov=new Float32Array(2);
   const lastSun=new Float32Array([2,2,2]);
+  let previousRig=null;
   let buffers=[], read=0, frame=0, oldQuality=-1, oldMap=-1, history=0;
   const start=(p,f)=>{
     gl.bindFramebuffer(gl.FRAMEBUFFER,f?.buffer || null);
@@ -367,6 +369,8 @@ export function createRenderer(gl,data) {
     paper.v2('uFov',.271*Math.max(1,ratio),.271*Math.max(1,1/ratio));
     paper.v2('uFlex',.02,.02);paper.v2('uTwist',0,0);
     paper.v3('uSun',[-.39,.79,.47]);paper.v3('uKey',[.88,.84,.78]);paper.v3('uFill',[1.48,1.49,1.64]);
+    // Mesa neutra para identificar la tinta incluso si el Sol está apagado.
+    paper.i('uLight',0);
     paper.v4('uPaper',[1,0,0,0]);paper.i('uFogSteps',0);
     paperField(paper,0,0);bindSheet(sheet);drawSheet();presentSheet();
   }
@@ -379,13 +383,14 @@ export function createRenderer(gl,data) {
     pass.v3('uEye',camera.eye);pass.v3('uDrift',air.drift);
     pass.v3('uWaves',waves);pass.v4('uAtlas',atlases[map]);
     pass.v2('uLife',air.growth,air.fading);pass.v4('uEvolution',air.evolution);
-    pass.f('uExposure',light[8]);
+    pass.i('uLight',light.id);
+    pass.f('uExposure',light.exposure);
     if(span){
       pass.v4('uGrid',grids[lite?0:quality]);
       pass.v4('uHeads[0]',heads);pass.v4('uAxes[0]',axes);
       pass.v4('uHues[0]',hues);
     }
-    pass.v3('uSun',camera.sun);pass.v3('uKey',key);pass.v3('uFill',light[4]);
+    pass.v3('uSun',camera.sun);pass.v3('uKey',key);pass.v3('uFill',light.fill);
   }
   let vapor=null,stripVAO=null,stripBuffer=null;
   function drawVortices(wake,camera,air,light,map,quality,lite,follow){
@@ -426,8 +431,8 @@ export function createRenderer(gl,data) {
     gl.clear(gl.DEPTH_BUFFER_BIT);
     waves[0]=.018*Math.sin(air.age*.17);waves[1]=.018*Math.sin(air.age*.28);
     waves[2]=.018*(Math.cos(air.age*.21)-1);
-    key.set(light[3]);
-    if(air.settings.light===0){
+    key.set(light.key);
+    if(light.id===0){
       const blend=ramp(-.10,.58,camera.sun[1]);
       key[1]=.44+.503*blend;key[2]=.1+.74*blend;
     }
@@ -463,7 +468,7 @@ export function createRenderer(gl,data) {
     // cámara. En vista de seguimiento puede estar al otro lado del borde.
     const direct=air.settings.flare&&air.settings.intensity>0?lensFlare.visibility:-1;
     lensPass.f('uSunlight',direct<0?p.sun:.89*direct+.11*p.sun);
-    lensPass.v3('uTint',key);
+    lensPass.v3('uTint',light.glint||key);
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
     drops.draw(lens.buffer,lens.count);
@@ -487,7 +492,32 @@ export function createRenderer(gl,data) {
   let prevGrowth=-1, prevFade=-1,previousPhase=-1;
   function render(camera,air,quality,plane,lens,lite) {
     const time=air.age,move=camera.moving,changingSun=camera.sunMoving;
-    const env=air.settings, lighting=lights[env.light];
+    const env=air.settings,lighting=lightingFor(env);
+    // Un cambio de luz no invalida el atlas de sombras. Sólo se limita
+    // la historia de color al arrastrar, sin reiniciar la fase de muestreo.
+    let historyLimit=1;
+    if(previousRig!==lighting){
+      const last=previousRig;
+      if(!last || last.id!==lighting.id || !lighting.strength || !last.strength){
+        history=0;
+      }else{
+        let difference=Math.abs(last.halo-lighting.halo);
+        for(let i=0;i<3;i++)difference=Math.max(difference,
+          Math.abs(last.key[i]-lighting.key[i]),Math.abs(last.fill[i]-lighting.fill[i]));
+        historyLimit=.31*(1-ramp(.015,.22,difference));
+      }
+      previousRig=lighting;
+    }
+    // Entre rayos, una escena sin ninguna fuente no tiene radiancia.
+    // La simulación, la cámara y el audio siguen su curso en app.js.
+    if(lighting.id===7 && !lighting.strength && !air.electric.active){
+      history=0;
+      if(!env.activity&&(electric||illumination))releaseElectric();
+      if(!plane.active)discardLayer();
+      gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      return;
+    }
     const growing=env.scene==='genesis'&&air.growth<.999;
     const active=plane.active;
     if(active)withDepth();else discardLayer();
@@ -519,10 +549,11 @@ export function createRenderer(gl,data) {
     scene.tex('uHistory',3,src.tex);
     scene.v4('uAtlas',atlas);
     scene.v2('uLife',air.growth,air.fading);
-    scene.i('uLight',env.light);
-    scene.v3('uKey',lighting[3]);scene.v3('uFill',lighting[4]);
-    scene.v3('uHorizon',lighting[5]);scene.v3('uZenith',lighting[6]);scene.v3('uLower',lighting[7]);
-    scene.f('uExposure',lighting[8]);
+    scene.i('uLight',lighting.id);
+    if(lighting.id>=7)scene.f('uHalo',lighting.halo);
+    scene.v3('uKey',lighting.key);scene.v3('uFill',lighting.fill);
+    scene.v3('uHorizon',lighting.horizon);scene.v3('uZenith',lighting.zenith);scene.v3('uLower',lighting.lower);
+    scene.f('uExposure',lighting.exposure);
     scene.v3('uDrift',air.drift);scene.v4('uEvolution',air.evolution);
     scene.i('uChannel',branch?1:0);scene.i('uSlots',span);
     scene.tex('uDischarge',4,branch?strokes.tex:buffers[2].tex);
@@ -536,7 +567,7 @@ export function createRenderer(gl,data) {
     scene.i('uOptics',env.optics?1:0);scene.i('uIce',air.ice?1:0);scene.i('uStorm',air.storm?1:0);
     scene.f('uTime',time); scene.f('uFrame',frame);
     scene.f('uStep',config.step);
-    scene.f('uHistoryWeight',Math.min(history/(history+1),changingSun ? .27 : (move ? .56 : .871)));
+    scene.f('uHistoryWeight',Math.min(historyLimit,history/(history+1),changingSun ? .27 : (move ? .56 : .871)));
     scene.i('uMaxSteps',config.steps);
     scene.i('uAirSteps',lite?Math.ceil(config.air*.6):config.air);
     scene.i('uQuality',quality);
@@ -552,6 +583,7 @@ export function createRenderer(gl,data) {
     downsample(dst,buffers[2]); downsample(buffers[2],buffers[3]);
     if(span){flare(electric.light,electric.local);flare(electric.local,electric.wide);}
     start(post,layer);
+    post.i('uLight',lighting.id);
     post.f('uElectricBloom',span?(env.reduced?Math.min(.65,env.bloom):env.bloom):0);
     post.tex('uTransient',3,span?electric.light.tex:dst.tex);
     post.tex('uLocalGlow',4,span?electric.local.tex:dst.tex);

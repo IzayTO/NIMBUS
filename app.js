@@ -1,3 +1,4 @@
+import {restoreSpectra,rememberSpectrum,selectSpectrum,defaultSpectra,lightingFor} from './spectra.js';
 import {paperStudio,loadSheet} from './studio.js';
 import {createRenderer,loadVolume,profiles} from './renderer.js';
 import {Camera,gestures} from './camera.js';
@@ -16,6 +17,8 @@ const profileButtons=[...document.querySelectorAll('[data-profile]')];
 const camera=new Camera(), plane=new Glider(), lens=new Lens(), sound=new Soundscape();
 let settings=defaults(), air, busy=false, lite=false;
 let dismissTimer=0, lastPulse=-Infinity, nextGuard=0;
+restoreSpectra(settings);
+setLight(true);
 settings.reduced=!!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 let gl, renderer, data, lost=false, playing=true, quality=1, request=0;
 let last=0, idleFrames=0, toastTimer;
@@ -209,8 +212,33 @@ function frame(now){
 
 function adjust(id,value){
   if(!ready||busy||lost||settings[id]===value)return;
+  if(id==='spectrum'){
+    const bank=settings.spectra;
+    if(bank.mode===value)return;
+    rememberSpectrum(settings,camera.goal);
+    const first=bank[value].az===null;
+    if(first){
+      // La primera visita conserva el ángulo y las ópticas que ya se ven.
+      const old=bank[bank.mode];
+      for(const k of ['az','alt','optics','flare','style','intensity'])bank[value][k]=old[k];
+    }
+    selectSpectrum(settings,value);
+    setLight(false);
+    rememberSpectrum(settings,camera.goal);
+    labels();wake();return;
+  }
+  if(id==='photometry'){
+    const bank=settings.spectra;
+    if(bank.mode==='natural')return;
+    // Nueva referencia únicamente para los cambios de radiometría. El
+    // renderizador mantiene intactos los volúmenes y su atlas de sombra.
+    bank[bank.mode]={...bank[bank.mode],...value};
+    rememberSpectrum(settings,camera.goal);
+    wake();return;
+  }
   settings[id]=value;
-  if(id==='light'){setLight(false);labels();renderer.reset();}
+  if(id==='light'){setLight(false,true);labels();renderer.reset();}
+  if(['light','optics','flare','intensity','style'].includes(id))rememberSpectrum(settings,camera.goal);
   if(id==='optics')renderer.reset();
   if((id==='activity'&&!value)||(id==='reduced'&&value))sound.stopThunder();
   if(id==='activity'||id==='reduced'||id==='length')air.electric.tune(air);
@@ -262,7 +290,7 @@ function chooseMode(mode,notify=true){
   showPanels();
   if(notify && !wantStats){
     if(mode==='fly'&&!playing)message('Pulsa reproducir para iniciar el vuelo');
-    else message({orbit:'Gira con un dedo · Mueve y acerca con dos',sun:settings.light===5?'Arrastra para mover la Luna':'Arrastra para mover el Sol',fly:'Vuelo guiado · Arrastra para dirigir',paper:'Paper Flight · Arrastra para pilotar'}[mode]);
+    else message({orbit:'Gira con un dedo · Mueve y acerca con dos',sun:lightingFor(settings).id===5?'Arrastra para mover la Luna':'Arrastra para mover el Sol',fly:'Vuelo guiado · Arrastra para dirigir',paper:'Paper Flight · Arrastra para pilotar'}[mode]);
   }
   wake();
 }
@@ -296,11 +324,16 @@ function changeView(){
   plane.toggle();viewLabel();renderer?.reset();wake();
 }
 function transition(){
+  // Un fundido del canvas dejaría ver el fondo dorado de carga en VOID.
+  if(settings.spectra.mode!=='natural')return;
   if(!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
     canvas.animate?.([{opacity:.57},{opacity:1}],{duration:380,easing:'ease-out'});
 }
-function setLight(instant){
-  const [,az,alt]=lights[settings.light];
+function setLight(instant,preset=false){
+  const bank=settings.spectra,p=bank[bank.mode];
+  const base=lights[bank.mode==='natural'?settings.light:0];
+  const az=preset?base[1]:p.az??base[1];
+  const alt=preset?base[2]:p.alt??base[2];
   camera.goal.az=az;camera.goal.alt=alt;
   if(instant){camera.current.az=az;camera.current.alt=alt;}
 }
@@ -309,7 +342,7 @@ function reset(){
   const paper=plane.active;
   plane.active=false;
   clearInput();lens.clear();sound.quiet();
-  camera.reset();air.reset();setLight(true);
+  camera.reset();air.reset();setLight(true,true);rememberSpectrum(settings,camera.goal);
   renderer.reset();
   chooseMode(paper?'paper':'orbit',false);
   setPlaying(true);
@@ -317,7 +350,7 @@ function reset(){
 function labels(){
   const name=familyNames[settings.family];
   $('sceneName').textContent=settings.scene!=='studio'?titles[settings.scene]:settings.family==='original'?'Cúmulo':name.replace('Cumulus ','C. ');
-  $('timeName').textContent=lights[settings.light][0];
+  $('timeName').textContent=lightingFor(settings).name;
   $('scene').title=titles[settings.scene]+' · '+name+' · '+$('timeName').textContent;
 }
 function status(text){if(!lost)$('status').textContent=text;}
@@ -345,12 +378,14 @@ async function applySettings(next,home=false){
       if(!lost&&renderer)renderer.replace(nextData);
       data=nextData;
     }
+    if(home)next.spectra={...settings.spectra,mode:'natural',natural:defaultSpectra().natural};
     settings=next;
+    const newPreset=home||(settings.spectra.mode==='natural'&&previousLight!==settings.light);
     labels();
     if(restart){
       if(!generate)transition();
       air=new Air(data,settings);lens.clear();plane.active=false;
-      camera.reset();setLight(true);
+      camera.reset();setLight(true,newPreset);
       chooseMode(mode,false);
       if(wasExternal&&plane.active)changeView();
       setPlaying(true);
@@ -358,8 +393,9 @@ async function applySettings(next,home=false){
       air.settings=settings;
       if(generate)air.setField(data);
       air.electric.tune(air);
-      if(previousLight!==settings.light){transition();setLight(false);}
+      if(newPreset){transition();setLight(false,true);}
     }
+    rememberSpectrum(settings,camera.goal);
     renderer?.reset();resetTimings();diagnostic();
   }catch(error){
     console.error(error);
@@ -402,7 +438,10 @@ const clearInput=gestures(canvas,camera,{
   },
   stick:(x,y)=>plane.stick(x,y),
   tap:()=>{if(ui.classList.contains('gone'))hide(false);},
-  wake
+  wake:()=>{
+    if(camera.mode==='sun')rememberSpectrum(settings,camera.goal);
+    wake();
+  }
 });
 window.addEventListener('keydown',e=>{
   if(editing){if(e.key==='Escape')editor.back();return;}
@@ -421,7 +460,7 @@ window.addEventListener('keydown',e=>{
 window.addEventListener('keyup',e=>plane.keys.delete(e.key.toLowerCase()));
 window.addEventListener('pointerup',()=>{if(!editing)sound.resume();},{passive:true});
 window.addEventListener('blur',()=>{plane.release();if(editing)editor.finish();});
-window.addEventListener('pagehide',()=>{plane.release();sound.quiet()});
+window.addEventListener('pagehide',()=>{plane.release();sound.quiet();rememberSpectrum(settings,camera.goal,true);});
 function invalidate(){
   resizeNeeded=true;
   if(editing)editor.fit();
@@ -432,6 +471,7 @@ watchViewport(invalidate);
 window.addEventListener('pageshow',invalidate);
 document.addEventListener('visibilitychange',()=>{
   if(document.hidden){
+    rememberSpectrum(settings,camera.goal,true);
     plane.release();sound.quiet();
     cancelAnimationFrame(request); request=0;
   }else invalidate();
@@ -443,7 +483,7 @@ canvas.addEventListener('webglcontextlost',e=>{
   renderer=null; pendingSync=null;
   loader.hidden=false;
   loader.classList.remove('ready');
-  $('sceneTitle').textContent='NIMBUS LAB · PRISM 1.1';
+  $('sceneTitle').textContent='NIMBUS LAB · SPECTRA';
   $('status').textContent='Recuperando el renderizador…';
   clearInput();
   setTimeout(()=>{if(lost)$('retry').hidden=false;},5500);

@@ -1,9 +1,49 @@
 // Funciones GLSL para las condiciones ópticas.
 export const atmosphere=`
 uniform vec3 uKey, uFill, uHorizon, uZenith, uLower, uDrift;
-uniform int uLight;
+uniform float uHalo;
 uniform float uExposure;
 uniform bool uOptics, uIce, uStorm;
+
+// 7 = VOID, 8 = CHROMA. Ambas fuentes conservan el tamaño angular
+// de PRISM. El reflejo interno de la lente se calcula aparte.
+vec3 studioSky(vec3 rd,vec3 lamp){
+    vec3 c=vec3(0.);
+    if(uLight==8){
+        // Bóveda continua, sin línea de horizonte ni estrellas. Sólo el
+        // color ambiental contribuye lejos de la fuente.
+        float y=smoothstep(-.91,.93,rd.y);
+        c=mix(mix(uLower,uHorizon,y),mix(uHorizon,uZenith,y),y);
+    }
+    float d=length(rd-uSun);
+    if(d>=.30||!any(greaterThan(lamp,vec3(0.))))return c;
+    float disk=1.-smoothstep(.010,.014,d);
+    float falloff=1.-smoothstep(.112,.30,d);
+    float aureole=falloff*(.00093/(.00023+d*d)+.22*exp(-d*21.)+.068*exp(-d*8.));
+    return c+lamp*(disk*12.+aureole*uHalo);
+}
+
+// El mismo presupuesto del aire, acotado al tramo delante de la nube.
+// La distancia al umbral de condensación modula el polvo de agua exterior.
+// El atlas de profundidad solar dibuja las ranuras de luz entre lóbulos.
+float localShafts(vec3 rd,float start,float end,float jitter){
+    float path=end-start;
+    if(path<=.0001)return 0.;
+    float ds=path/float(uAirSteps);
+    float sum=0.;
+    for(int i=0;i<36;i++){
+        if(i>=uAirSteps)break;
+        vec3 q=uEye+rd*(start+(float(i)+jitter)*ds);
+        vec3 p=evolving(q);
+        float proximity=textureLod(uField,fieldUV(p),0.).r-evaporation(p);
+        if(proximity<=.09||proximity>=.62)continue;
+        vec3 margin=box-abs(q);
+        float soft=smoothstep(.015,.32,min(margin.x,min(margin.y,margin.z)));
+        float vapor=smoothstep(.09,.52,proximity)*(1.-smoothstep(.525,.62,proximity));
+        sum+=soft*vapor*exp(-depthAt(q)*.74);
+    }
+    return .39*(1.-exp(-.86*ds*sum));
+}
 
 float random2(vec2 p){
     vec3 q=fract(p.xyx*.1031);

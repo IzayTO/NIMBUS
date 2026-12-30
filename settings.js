@@ -1,4 +1,5 @@
 import {defaults, lights, familyNames} from './air.js';
+import {palette,defaultSpectra,ambientTone} from './spectra.js';
 
 const $=id=>document.getElementById(id);
 export const titles={studio:'Nube',storm:'Thunderhead',genesis:'Genesis'};
@@ -83,7 +84,15 @@ export function environmentMenu(sound,read,apply,dismiss,message,live,view){
     $('speedRow').hidden=scene!=='genesis';
     family.disabled=scene==='storm';
   }
+  const spectrum=spectraControls(read,live,()=>{
+    const s=read();
+    $('optics').checked=s.optics;$('flare').checked=s.flare;
+    $('flareStyle').value=String(s.style);
+    $('intensity').value=String(Math.round(100*s.intensity));display('intensity');
+    light.value=String(s.light);
+  });
   function fill(s){
+    spectrum();
     scene=s.scene;family.value=s.family;light.value=String(s.light);
     seed.value=String(s.number);$('rate').value=String(s.rate);
     $('activity').value=String(s.activity);
@@ -115,10 +124,10 @@ export function environmentMenu(sound,read,apply,dismiss,message,live,view){
     const old=scene;
     scene=b.dataset.scene;
     if(scene==='storm'){
-      family.value='cumulonimbus';light.value='6';
+      family.value='cumulonimbus';if(!read().spectra||read().spectra.mode==='natural')light.value='6';
     }else if(old==='storm'){
       family.value=read().family;
-      light.value=read().scene==='storm'?'0':String(read().light);
+      if(!read().spectra||read().spectra.mode==='natural')light.value=read().scene==='storm'?'0':String(read().light);
     }
     refresh();
   };
@@ -138,7 +147,9 @@ export function environmentMenu(sound,read,apply,dismiss,message,live,view){
       message('Usa una semilla entre 0 y 4294967295');
       return;
     }
-    return apply({...read(),family:family.value,number:+seed.value,scene,light:+light.value,rate:+$('rate').value});
+    const s=read();
+    const preset=s.spectra&&s.spectra.mode!=='natural'?s.light:+light.value;
+    return apply({...s,family:family.value,number:+seed.value,scene,light:preset,rate:+$('rate').value});
   };
   $('sound').onchange=async()=>{
     const button=$('sound');
@@ -148,4 +159,91 @@ export function environmentMenu(sound,read,apply,dismiss,message,live,view){
     finally{button.disabled=false;}
   };
   return toggle;
+}
+
+// La configuración de la lámpara es inmediata. Las decisiones de formación
+// siguen siendo borradores hasta pulsar Explorar.
+function spectraControls(read,live,refreshOptics){
+  const buttons={natural:$('modeNatural'),void:$('modeVoid'),chroma:$('modeChroma')};
+  const views={color:$('showColor'),level:$('showLevels'),optics:$('showOptics')};
+  const levels={sunPower:'power',fillPower:'fill',chromaGain:'saturation',haloPower:'halo'};
+  const sun=$('solarTarget'),room=$('ambientTarget'),linked=$('linkTones'),picker=$('customTone');
+  const chips=[];
+  const bank=()=>read().spectra||defaultSpectra();
+  const pressed=(el,value)=>el.setAttribute('aria-pressed',String(value));
+  let view='color',target='solar';
+  function show(){
+    const {mode}=bank(),standard=mode==='natural';
+    for(const k in buttons)pressed(buttons[k],mode===k);
+    $('spectraGroups').hidden=standard;
+    $('naturalLight').hidden=!standard;
+    for(const id in views){
+      const visible=id===(standard?'optics':view);
+      $(id+'Panel').hidden=!visible;
+      pressed(views[id],visible);
+    }
+    $('pages').scrollTop=0;
+    if(!standard){
+      colors();
+      const p=bank()[mode];
+      for(const id in levels){
+        const input=$(id);
+        input.value=String(Math.round(100*p[levels[id]]));
+        describe(id);
+      }
+      $('fillPower').title=mode==='void'?'Rebote local. Se apaga con el Sol.':'Iluminación del cielo y de las sombras';
+    }
+  }
+  function describe(id){
+    const label=$(id).value+' %';
+    $(id+'Value').textContent=label;
+    $(id).setAttribute('aria-valuetext',label);
+  }
+  function colors(){
+    const b=bank(),p=b[b.mode],isolated=b.mode==='void';
+    if(p.linked)target='solar';
+    linked.checked=p.linked;
+    sun.textContent=p.linked?(isolated?'Sol y rebote':'Sol y ambiente'):'Sol';
+    room.textContent=isolated?'Rebote':'Ambiente';
+    room.hidden=p.linked;
+    room.style.setProperty('--tone',p.ambient);
+    sun.style.setProperty('--tone',p.solar);
+    pressed(sun,target==='solar');pressed(room,target==='ambient');
+    const hex=p[target];
+    if(picker.value!==hex)picker.value=hex;
+    picker.setAttribute('aria-label','Color personalizado · '+(target==='solar'?sun:room).textContent);
+    for(let i=0;i<chips.length;i++)pressed(chips[i],palette[i][1]===hex);
+  }
+  function tint(hex){
+    const b=bank(),p=b[b.mode];
+    if(b.mode==='natural'||p[target]===hex)return;
+    live('photometry',p.linked?{solar:hex,ambient:ambientTone(hex)}:{[target]:hex});
+    colors();
+  }
+  for(const mode in buttons)buttons[mode].onclick=()=>{
+    if(bank().mode===mode)return;
+    live('spectrum',mode);
+    target='solar';view='color';refreshOptics();show();
+  };
+  for(const id in views)views[id].onclick=()=>{view=id;show();};
+  for(const id in levels)$(id).oninput=()=>{
+    describe(id);live('photometry',{[levels[id]]:+$(id).value/100});
+  };
+  linked.onchange=()=>{
+    const b=bank(),p=b[b.mode],source=p[target];
+    live('photometry',linked.checked?{linked:true,solar:source,ambient:ambientTone(source)}:{linked:false});
+    colors();
+  };
+  sun.onclick=()=>{target='solar';colors();};
+  room.onclick=()=>{target='ambient';colors();};
+  picker.oninput=picker.onchange=()=>tint(picker.value.toLowerCase());
+  for(const [name,hex] of palette){
+    const chip=document.createElement('button');
+    chip.type='button';chip.title=name+' · '+hex.toUpperCase();
+    chip.textContent=name;chip.style.setProperty('--tone',hex);
+    chip.onclick=()=>tint(hex);
+    $('spectraPalette').appendChild(chip);
+    chips.push(chip);
+  }
+  return show;
 }

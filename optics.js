@@ -1,4 +1,5 @@
-import {ramp,lights} from './air.js';
+import {ramp} from './air.js';
+import {lightingFor} from './spectra.js';
 
 // El disco de la fuente se integra en CPU, en el mismo volumen del vuelo.
 // Recortamos cada rayo contra la caja antes de consultar la densidad.
@@ -31,7 +32,7 @@ export function discVisibility(air,camera,quality){
   const horizontal=Math.hypot(s[0],s[2]);
   const rx=horizontal>1e-6?-s[2]/horizontal:1,rz=horizontal>1e-6?s[0]/horizontal:0;
   const ux=-s[1]*rz,uy=s[0]*rz-s[2]*rx,uz=s[1]*rx;
-  const size=air.settings.light===5?.028:.012;
+  const size=lightingFor(air.settings).id===5?.028:.012;
   const count=quality===0?4:quality===1?8:16;
   let sum=0;
   // Un patrón fijo evita centelleos en las ranuras entre dos lóbulos.
@@ -74,19 +75,28 @@ export class Prism {
     if(!cfg.flare||cfg.intensity<=0)return 0;
     const W=Math.max(1,aspect),H=Math.max(1,1/aspect);
     const power=cfg.reduced?Math.min(cfg.intensity,.72):cfg.intensity;
-    const edge=this.project(camera,c[0],c[1],c[2],.166);
-    if(edge>0 && cfg.light!==6){
+    const light=lightingFor(cfg),id=light.id;
+    const edge=this.project(camera,c[0],c[1],c[2],id===7?.062:.166);
+    if(edge>0 && id!==6 && (id<7 || light.strength>0)){
       const vis=discVisibility(air,camera,quality);
       this.visibility=vis;
-      const light=lights[cfg.light];
-      const energy=power*edge*vis*ramp(.002,.16,vis)*light[8]*
-        (cfg.light===5?.235:cfg.light===4?.28:cfg.light===0?1:.91);
+      const gain=id>=7?Math.min(cfg.reduced?1:1.65,light.strength):
+        id===5?.235:id===4?.28:id===0?1:.91;
+      const energy=power*edge*vis*ramp(.002,.16,vis)*light.exposure*gain;
       if(energy>.002){
-        const sun=ramp(-.10,.58,c[1]), col=light[3], f=Math.max(...col);
-        const r=cfg.light===0?1:col[0]/f,g=cfg.light===0?.48+.47*sun:col[1]/f,
-              b=cfg.light===0?.16+.71*sun:col[2]/f;
+        const sun=ramp(-.10,.58,c[1]),col=light.key,f=Math.max(...col);
+        const r=id>=7||id===0?1:col[0]/f,
+              g=id>=7?1:id===0?.48+.47*sun:col[1]/f,
+              b=id>=7?1:id===0?.16+.71*sun:col[2]/f;
         this.elements(cfg.style,this.u*W,this.v*H,energy,r,g,b,
           Math.min(1.34,Math.max(.68,.37/Math.min(...camera.fov))),quality);
+        if(id>=7){
+          // La respuesta de cada revestimiento se combina con la fuente
+          // sobre las instancias solares, antes de insertar los relámpagos.
+          for(let i=8;i<this.count*12;i+=12){
+            for(let j=0;j<3;j++)this.data[i+j]*=light.tint[j];
+          }
+        }
       }
     }
     if(!cfg.reduced && air.electric.channels){
