@@ -417,3 +417,20 @@ nav button{padding-inline:14px;gap:7px}
   #page-light .slider input[type=range]{height:33px}
 }
 @media(prefers-reduced-motion:reduce){.lightGrid{animation:none}}
+
+/* Un solo ajuste de haces para los tres modos de luz. */
+#rayLevel{display:grid;grid-template-columns:minmax(0,1fr) 44px;column-gap:9px;align-items:center}
+#resetRays{grid-area:1/2/3/3;height:44px;width:44px;color:var(--warm);background:#ffd79c14}
+#resetRays svg{width:17px;height:17px}
+#resetRays:disabled{color:#c1bdc8;background:#ffffff07;opacity:.55;cursor:default}
+#resetRays:focus-visible{outline:2px solid var(--warm)}
+@media(orientation:landscape) and (max-height:600px){
+  #opticsPanel{grid-template-rows:repeat(6,22px);grid-auto-flow:column}
+  #opticsPanel .slider{grid-column:1;grid-row:span 3}
+  #opticsPanel .row{grid-column:2;grid-row:span 2;min-height:44px}
+}
+@media(min-height:601px) and (max-height:765px){
+  #opticsPanel{grid-template-columns:repeat(2,minmax(0,1fr));column-gap:12px}
+  #opticsPanel .slider,#flareChoice{grid-column:1/-1}
+  #opticsPanel .row{font-size:12px}
+}

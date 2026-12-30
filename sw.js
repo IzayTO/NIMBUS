@@ -1,5 +1,5 @@
 // Cambia VERSION con cada publicación que modifique los archivos del proyecto.
-const VERSION='spectra-5.0.0';
+const VERSION='spectra-5.1.0';
 const ROOT=self.registration.scope;
 const PREFIX='nimbus-lab:'+ROOT+'|';
 const CACHE=PREFIX+VERSION;

@@ -171,12 +171,27 @@ function spectraControls(read,live,refreshOptics){
   const chips=[];
   const bank=()=>read().spectra||defaultSpectra();
   const pressed=(el,value)=>el.setAttribute('aria-pressed',String(value));
+  const rays=$('godRays'),resetRays=$('resetRays');
+  function displayRays(){
+    describe('godRays');
+    resetRays.disabled=+rays.value===100;
+  }
+  rays.oninput=()=>{
+    displayRays();
+    live('godRays',+rays.value/100);
+  };
+  resetRays.onclick=()=>{
+    rays.value='100';
+    rays.oninput();
+  };
   let view='color',target='solar';
   function show(){
     const {mode}=bank(),standard=mode==='natural';
     for(const k in buttons)pressed(buttons[k],mode===k);
     $('spectraGroups').hidden=standard;
     $('naturalLight').hidden=!standard;
+    rays.value=String(Math.round(100*bank().godRays));
+    displayRays();
     for(const id in views){
       const visible=id===(standard?'optics':view);
       $(id+'Panel').hidden=!visible;

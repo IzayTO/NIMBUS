@@ -1,25 +1,27 @@
-# NIMBUS LAB · SPECTRA
+# NIMBUS LAB · SPECTRA 1.1
 
-Actualización de PRISM 1.1 sobre la revisión `2b7f124` de IzayTO/NIMBUS. Aplicación estática con WebGL 2 y recursos locales.
+Actualización de iluminación sobre la revisión `0543c16` de IzayTO/NIMBUS. La aplicación sigue siendo estática y utiliza WebGL 2.
 
-## Atmósfera → Luz
+## God Rays
 
-- **NATURAL** abre con Hora dorada en la primera visita y conserva los siete escenarios originales.
-- **VOID** combina fondo negro, Sol blanco y un rebote local ligeramente frío. Mueve el Sol con **Sun**. Para ver solo las descargas, sube **Rayos → Actividad** y baja **Luz → VOID → Niveles → Intensidad solar** al 0 %. El rebote se extingue con la fuente y entre descargas la escena queda negra. La actividad eléctrica empieza apagada al recargar.
-- **CHROMA** empieza en Lavender. **Vincular colores** deriva un ambiente más suave del tono solar. Desactívalo para ajustar Sol y Ambiente por separado. El círculo multicolor abre el selector personalizado. En **Niveles** puedes regular la fuente, el ambiente, la saturación y el halo. **Óptica** conserva los cinco estilos de PRISM OPTICS.
+Abre **Atmósfera → Luz**. En NATURAL el deslizador está debajo del escenario. En VOID y CHROMA entra en **Óptica**. El botón circular de la derecha restablece el 100 %. Los tres modos comparten el ajuste y lo guardan en el dispositivo si el navegador permite almacenamiento local.
 
-En la primera visita a un modo se heredan la dirección de la fuente y los ajustes ópticos actuales. Después se guardan por modo en el almacenamiento local del sitio, si está disponible. Cambiar de luz conserva la semilla y la cámara. Paper Studio usa luz neutra en su vista previa para poder reconocer la tinta incluso con el Sol apagado. Durante el vuelo se aplica la iluminación elegida.
+- **0 %** omite el cálculo de los haces. El disco solar, su halo y los destellos de lente conservan sus controles.
+- **100 %** mantiene la respuesta original de NATURAL y es el valor inicial.
+- **200 %** refuerza el contraste de los haces con una transición suave en las altas luces.
 
-## Renderizado
+Para verlos, usa **Sun** y coloca la fuente detrás de un borde recortado o una abertura. Con luz frontal, cielo despejado o sombra uniforme puede no haber haces visibles.
 
-Los colores pasan de sRGB a luz lineal al editar. La luz directa, el relleno y el cielo intervienen por separado en la dispersión y la composición HDR. Los relámpagos mantienen su propio color. En VOID, los haces se aproximan con la densidad local y el atlas de sombra dentro del presupuesto de muestras de aire. El halo se desvanece con la distancia angular. El historial de color limita los residuos al editar la luz. Se conservan la resolución adaptativa, las muestras de nube y los perfiles originales.
+## Cambios técnicos
 
-## Instalación y pruebas
+La envoltura de SPECTRA provenía de una franja de luz que seguía el campo de densidad fuera de la nube visible. VOID y CHROMA ahora consultan el atlas solar a lo largo del trayecto entre la cámara y la nube. Se compara la visibilidad del Sol con la de un punto lateral alternando los lados en cada paso. Esta aproximación destaca las aberturas entre sombras sin iluminar todo el contorno. El halo circular se calcula por separado.
 
-Sube el contenido a GitHub Pages con `index.html` en la raíz. Para probar en local, ejecuta `python3 -m http.server 8000` y abre `http://localhost:8000/`. La primera carga requiere conexión. La caché es `spectra-5.0.0`. Tras actualizar, cierra las pestañas y la PWA del sitio y vuelve a abrirla para activar la nueva versión. Borrar los datos del sitio elimina los ajustes y el diseño guardado.
+Los cambios del deslizador limitan el historial temporal en la dirección de la luz. Se mantienen las muestras del volumen, los tres perfiles y la resolución adaptativa. No se añaden pases gráficos ni texturas.
 
-- Se validaron JavaScript y los 11 programas GLSL con Mesa OpenGL ES. En pruebas numéricas se comprobó negro RGB cero en cielo vacío, el halo, los cinco estilos, los tonos vinculados e independientes, las descargas y el vuelo con agua.
-- Se compararon los siete escenarios de NATURAL en Balanced y Hora dorada en los tres perfiles con PRISM 1.1 a 171 × 125. La mayor diferencia fue de 2 niveles sobre 255 en Cinematic. En 540 cambios de iluminación con cámara fija se mantuvo el número de pases sin recompilar programas ni crear texturas.
-- Se verificaron los controles en siete tamaños de ventana, el guardado y los cambios de semilla. Se simuló la recuperación del contexto y se comprobó la caché con eventos del Service Worker y el servidor local detenido tras la instalación.
+## Instalación y comprobaciones
 
-Quedan por validar en un iPhone 14 Pro Max físico la apariencia, el tacto, Safari, la PWA instalada y el rendimiento sostenido.
+Sube el contenido del ZIP a GitHub Pages con `index.html` en la raíz. Tras la primera carga con conexión, cierra todas las pestañas y la PWA del sitio y vuelve a abrirla para activar la caché `spectra-5.1.0`.
+
+Se comprobó la sintaxis de JavaScript y se enlazaron 11 programas GLSL en Mesa OpenGL ES. A 100 % las comparaciones RGB con SPECTRA coincidieron en los siete escenarios NATURAL en Balanced y en Hora dorada en los tres perfiles a 171 × 125. Se probaron los extremos, el contraluz, la respuesta al color solar, el negro de VOID y la estabilidad temporal. Se verificaron los controles en siete tamaños de ventana y el guardado en Chromium. La recuperación de WebGL y los eventos de caché se probaron mediante simulación.
+
+La validación gráfica fue numérica. La apariencia final, los gestos, la PWA y el rendimiento sostenido en Safari quedan pendientes de prueba en un iPhone físico.

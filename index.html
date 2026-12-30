@@ -9,7 +9,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="description" content="Explora nubes volumétricas y atraviesa el cielo en un avión de papel.">
-  <title>NIMBUS LAB · SPECTRA</title>
+  <title>NIMBUS LAB · SPECTRA 1.1</title>
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="apple-touch-icon" href="./icon-192.png">
   <link rel="icon" type="image/png" href="./icon-192.png">
@@ -163,9 +163,17 @@
               </div>
             </div>
             <div id="opticsPanel" class="lightGrid">
+              <div class="slider" id="rayLevel">
+                <div class="activityTitle">
+                  <label for="godRays">God Rays</label>
+                  <output id="godRaysValue" for="godRays">100 %</output>
+                </div>
+                <input type="range" min="0" max="200" step="1" value="100" id="godRays">
+                <button type="button" id="resetRays" title="Restablecer al 100 %" aria-label="Restablecer God Rays al 100 %"><svg aria-hidden="true"><use href="#reset"/></svg></button>
+              </div>
               <label class="row">Óptica atmosférica<input type="checkbox" id="optics" checked></label>
               <label class="row"><span>Destellos de lente<small class="prismLabel">PRISM OPTICS</small></span><input type="checkbox" id="flare"></label>
-              <label class="row">Estilo<select id="flareStyle">
+              <label class="row" id="flareChoice">Estilo<select id="flareStyle">
                 <option value="0">Natural</option><option value="1">Prismatic</option>
                 <option value="2">Aperture</option><option value="3">Anamorphic</option><option value="4">Vintage</option>
               </select></label>
@@ -286,7 +294,7 @@
     <div id="toast" role="status" hidden></div>
     <div id="loading" role="status">
       <svg><use href="#mark"/></svg>
-      <strong id="sceneTitle">NIMBUS LAB · SPECTRA</strong>
+      <strong id="sceneTitle">NIMBUS LAB · SPECTRA 1.1</strong>
       <div class="progress"></div>
       <span id="status">Formando la nube…</span>
       <button id="retry" hidden>Reintentar</button>

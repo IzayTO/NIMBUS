@@ -13,7 +13,7 @@ export const palette=[
 const lens=()=>({optics:true,flare:false,style:0,intensity:1,az:null,alt:null});
 export function defaultSpectra(){
   return {
-    mode:'natural',
+    mode:'natural',godRays:1,
     natural:{...lens(),light:0},
     void:{...lens(),solar:'#ffffff',ambient:'#dce8ff',linked:false,power:1,fill:.48,saturation:1,halo:.8},
     chroma:{...lens(),solar:'#bba5eb',ambient:ambientTone('#bba5eb'),linked:true,power:1,fill:.74,saturation:1,halo:.72}
@@ -79,6 +79,7 @@ export function restoreSpectra(env){
   try{
     const saved=JSON.parse(localStorage.getItem(locationKey()));
     if(modes.includes(saved?.mode))bank.mode=saved.mode;
+    if(Number.isFinite(saved?.godRays))bank.godRays=Math.min(2,Math.max(0,saved.godRays));
     for(const mode of modes){
       const src=saved?.[mode],dst=bank[mode];
       if(!src)continue;

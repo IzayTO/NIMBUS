@@ -158,7 +158,7 @@ export function createRenderer(gl,data) {
   const maps = atlases.map(([w,h,n,m])=>surface(gl,w*n,h*m,true));
   const prevView=new Float32Array(9), prevEye=new Float32Array(3), prevFov=new Float32Array(2);
   const lastSun=new Float32Array([2,2,2]);
-  let previousRig=null;
+  let previousRig=null, previousRays=1;
   let buffers=[], read=0, frame=0, oldQuality=-1, oldMap=-1, history=0;
   const start=(p,f)=>{
     gl.bindFramebuffer(gl.FRAMEBUFFER,f?.buffer || null);
@@ -493,8 +493,15 @@ export function createRenderer(gl,data) {
   function render(camera,air,quality,plane,lens,lite) {
     const time=air.age,move=camera.moving,changingSun=camera.sunMoving;
     const env=air.settings,lighting=lightingFor(env);
-    // Un cambio de luz no invalida el atlas de sombras. Sólo se limita
-    // la historia de color al arrastrar, sin reiniciar la fase de muestreo.
+    // Ajustar sólo la historia dentro del cono de dispersión. Al apagar
+    // los haces se elimina su residuo desde el primer fotograma.
+    const rays=env.spectra?.godRays??1;
+    let rayHistory=1;
+    if(rays!==previousRays){
+      rayHistory=(!rays||!previousRays)?0:.36*(1-ramp(.01,.19,Math.abs(rays-previousRays)));
+      previousRays=rays;
+    }
+    // Los cambios de color no invalidan el atlas de sombras.
     let historyLimit=1;
     if(previousRig!==lighting){
       const last=previousRig;
@@ -550,6 +557,7 @@ export function createRenderer(gl,data) {
     scene.v4('uAtlas',atlas);
     scene.v2('uLife',air.growth,air.fading);
     scene.i('uLight',lighting.id);
+    scene.f('uGodRays',rays);scene.f('uRayHistory',rayHistory);
     if(lighting.id>=7)scene.f('uHalo',lighting.halo);
     scene.v3('uKey',lighting.key);scene.v3('uFill',lighting.fill);
     scene.v3('uHorizon',lighting.horizon);scene.v3('uZenith',lighting.zenith);scene.v3('uLower',lighting.lower);

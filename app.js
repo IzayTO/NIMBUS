@@ -212,6 +212,11 @@ function frame(now){
 
 function adjust(id,value){
   if(!ready||busy||lost||settings[id]===value)return;
+  if(id==='godRays'){
+    settings.spectra.godRays=value;
+    rememberSpectrum(settings,camera.goal);
+    wake();return;
+  }
   if(id==='spectrum'){
     const bank=settings.spectra;
     if(bank.mode===value)return;
@@ -483,7 +488,7 @@ canvas.addEventListener('webglcontextlost',e=>{
   renderer=null; pendingSync=null;
   loader.hidden=false;
   loader.classList.remove('ready');
-  $('sceneTitle').textContent='NIMBUS LAB · SPECTRA';
+  $('sceneTitle').textContent='NIMBUS LAB · SPECTRA 1.1';
   $('status').textContent='Recuperando el renderizador…';
   clearInput();
   setTimeout(()=>{if(lost)$('retry').hidden=false;},5500);

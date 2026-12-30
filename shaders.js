@@ -154,7 +154,7 @@ export const charge = header + fieldFragment;
 export const volume = header + `
 layout(location=1) out vec4 transientLight;
 uniform sampler2D uShadow, uHistory;
-uniform float uTime, uFrame, uHistoryWeight, uStep;
+uniform float uTime, uFrame, uHistoryWeight, uRayHistory, uStep;
 uniform vec2 uFov, uPreviousFov, uSize;
 uniform vec3 uEye, uPreviousEye;
 uniform mat3 uCamera, uPreviousView;
@@ -200,11 +200,7 @@ float airVisibility(vec3 rd, float limit, float rnd) {
         if(i>=uAirSteps)break;
         float t=limit*((float(i)+rnd)/float(uAirSteps));
         vec3 q=uEye+rd*t;
-        vec2 hit=slab(q,invL);
-        if(hit.x<hit.y) {
-            float tau=depthAt(q+uSun*hit.x);
-            sum+=1.-exp(-tau*.64);
-        }
+        sum+=solarShadow(q,invL);
     }
     return 1.-sum/float(uAirSteps);
 }
@@ -303,11 +299,14 @@ void main() {
             vec3 rings=optics(rd,mu,T,theta);
             if(uLight==7)rings*=smoothstep(.0,.38,1.-T);
             color+=rings*solar;
-            if(aureole>.001 && uAirSteps>0 && hit.y>hit.x){
-                float end=mix(meanDist,hit.y,T);
-                float shaft=localShafts(rd,hit.x,min(hit.y,end),.5+.82*(jitter-.5));
-                float phase=aureole*(.16+.84*exp(-theta*5.6));
-                color+=solar*(phase*shaft);
+            if(uGodRays>0. && aureole>.001 && uAirSteps>1){
+                float extent=mix(meanDist,range+1.8,T);
+                float beam=shafts(rd,extent,.5+.68*(jitter-.5));
+                float phase=aureole*(.24+.76*exp(-theta*5.))*min(1.15,extent*.13);
+                // En CHROMA los haces se leen contra un fondo luminoso.
+                float boost=1.25+2.2*min(1.,max(uHorizon.r,max(uHorizon.g,uHorizon.b)));
+                float flux=phase*beam*boost*uGodRays;
+                color+=solar*(flux/(1.+.6*flux));
             }
         }
     }else{
@@ -316,11 +315,24 @@ void main() {
     }
     if(uLight<7 && aureole>.001 && uAirSteps>0) {
         float extent=mix(meanDist,range+1.8,T);
-        float lit=airVisibility(rd,extent,.5+.82*(jitter-.5));
         float phase=.24+.76*exp(-length(rd-uSun)*5.);
         float air=aureole*phase*min(1.15,extent*.13)*(uLight==6?.18:1.);
-        color+=sunColor*air*mix(.92,.56,T)*lit;
-        color*=1.-air*(1.-lit)*mix(.18,.93,T);
+        // La luz difusa del cielo despejado existe incluso sin haces.
+        // Descomponerla antes de ajustar el contraste deja intacto el halo.
+        vec3 base=color+sunColor*air*(.56*T);
+        if(uGodRays>0.){
+            float lit=airVisibility(rd,extent,.5+.82*(jitter-.5));
+            color+=sunColor*air*mix(.92,.56,T)*lit;
+            color*=1.-air*(1.-lit)*mix(.18,.93,T);
+            // 100 % conserva la ecuación original. Al realzar el contraste,
+            // comprimir suavemente las sombras y los máximos en HDR.
+            if(uGodRays<1.)color=mix(base,color,uGodRays);
+            else if(uGodRays>1.){
+                vec3 dif=color-base;
+                vec3 knee=1.+max(dif,0.)+max(-dif,0.)/max(color,vec3(.001));
+                color+=(uGodRays-1.)*dif/knee;
+            }
+        }else color=base;
     }
     if(uSlots>0){
         electric*=1.-haze*(1.-T);
@@ -340,10 +352,12 @@ void main() {
     float valid=step(.01,prev.z)*step(max(abs(histUV.x-.5),abs(histUV.y-.5)),.50);
     vec4 hist=texture(uHistory,histUV);
     float reproj=abs(hist.a-length(prev)/22.);
-    float weight=uHistoryWeight*valid*(1.-smoothstep(.003,.04,reproj));
+    float history=aureole>.001?min(uRayHistory,uHistoryWeight):uHistoryWeight;
+    float weight=history*valid*(1.-smoothstep(.003,.04,reproj));
     // La reproyección de la nube no puede teñir un rayo que ya ha
     // abandonado el volumen y el soporte angular del Sol.
-    if(uLight==7 && hit.x>=hit.y && mu<=.955)weight=0.;
+    if(uLight==7 && hit.x>=hit.y && mu<=.955 &&
+       (uGodRays<=0.||aureole<=.001))weight=0.;
     vec3 delta=abs(hist.rgb-code);
     weight*=1.-.72*smoothstep(.134,.41,max(delta.x,max(delta.y,delta.z)));
     // Sólo el primer destino se reproyecta. Una descarga no deja energía

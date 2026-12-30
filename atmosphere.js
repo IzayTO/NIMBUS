@@ -1,7 +1,7 @@
 // Funciones GLSL para las condiciones ópticas.
 export const atmosphere=`
 uniform vec3 uKey, uFill, uHorizon, uZenith, uLower, uDrift;
-uniform float uHalo;
+uniform float uHalo, uGodRays;
 uniform float uExposure;
 uniform bool uOptics, uIce, uStorm;
 
@@ -23,26 +23,52 @@ vec3 studioSky(vec3 rd,vec3 lamp){
     return c+lamp*(disk*12.+aureole*uHalo);
 }
 
-// El mismo presupuesto del aire, acotado al tramo delante de la nube.
-// La distancia al umbral de condensación modula el polvo de agua exterior.
-// El atlas de profundidad solar dibuja las ranuras de luz entre lóbulos.
-float localShafts(vec3 rd,float start,float end,float jitter){
-    float path=end-start;
-    if(path<=.0001)return 0.;
-    float ds=path/float(uAirSteps);
-    float sum=0.;
+// La sombra se prolonga hasta la cámara incluso fuera de la caja de
+// densidad. Dentro de ella la integral empieza en la propia muestra.
+float solarShadow(vec3 point,vec3 invL){
+    vec2 hit=slab(point,invL);
+    if(hit.x>=hit.y)return 0.;
+    return 1.-exp(-depthAt(point+uSun*hit.x)*.64);
+}
+
+// Haces en aire de estudio. La luz cruza una abertura si la dirección
+// central ve más Sol que sus vecinas transversales. El aire uniformemente
+// iluminado o en sombra no emite. No hay una segunda isosuperficie de nube.
+float shafts(vec3 rd,float limit,float rnd){
+    vec3 invL=safeInv(uSun);
+    vec3 side=cross(rd,uSun);
+    side*=inversesqrt(max(dot(side,side),.0004));
+    // Si el plano definido por la vista y el Sol no corta el volumen
+    // ni su margen lateral, ninguna de sus muestras puede estar en sombra.
+    if(abs(dot(uEye,side))>dot(box,abs(side))+.26)return 0.;
+    float invSteps=1./float(uAirSteps);
+    vec2 gaps=vec2(0.),weights=vec2(0.);
+    vec2 flank=vec2(1.,0.);
     for(int i=0;i<36;i++){
         if(i>=uAirSteps)break;
-        vec3 q=uEye+rd*(start+(float(i)+jitter)*ds);
-        vec3 p=evolving(q);
-        float proximity=textureLod(uField,fieldUV(p),0.).r-evaporation(p);
-        if(proximity<=.09||proximity>=.62)continue;
-        vec3 margin=box-abs(q);
-        float soft=smoothstep(.015,.32,min(margin.x,min(margin.y,margin.z)));
-        float vapor=smoothstep(.09,.52,proximity)*(1.-smoothstep(.525,.62,proximity));
-        sum+=soft*vapor*exp(-depthAt(q)*.74);
+        float f=(float(i)+rnd)*invSteps;
+        float t=f*limit;
+        // Transición suave en el extremo del trayecto. Evita dibujar
+        // el perfil de un lóbulo al terminar la integral sobre él.
+        float weight=1.-smoothstep(.55,1.,f);
+        weights+=flank*weight;
+        vec3 q=uEye+rd*t;
+        float shade=solarShadow(q,invL);
+        if(shade<.999){
+            // Un solo vecino por paso. La separación corresponde a la
+            // apertura del haz en el mundo y crece con la distancia al ojo.
+            float span=min(.26,.025+.025*t);
+            float rim=solarShadow(q+side*span,invL);
+            gaps+=flank*(weight*(1.-shade)*max(0.,rim-shade));
+        }
+        side=-side;
+        flank=flank.yx;
     }
-    return .39*(1.-exp(-.86*ds*sum));
+    gaps/=max(weights,vec2(.001));
+    // Dos paredes de sombra delimitan una rendija. Una pared aislada
+    // apenas recorta la luz para no remarcar la silueta de la formación.
+    float aperture=2.*gaps.x*gaps.y/max(.0001,gaps.x+gaps.y);
+    return .054*(gaps.x+gaps.y)+.892*aperture;
 }
 
 float random2(vec2 p){
