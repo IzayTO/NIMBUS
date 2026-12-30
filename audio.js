@@ -120,7 +120,7 @@ export class Soundscape {
     if(t-this.last<.038 && !air.electric.sounds)return;
     this.last=t;
     const w=p.active?p.wind:air.wind(...camera.eye,air.time,this.wind);
-    const v=p.active?p.v:0, wet=p.active?p.moist:air.moisture(...camera.eye);
+    const v=p.active?(p.airspeed??p.v):0, wet=p.active?p.moist:air.moisture(...camera.eye);
     const side=w[0]*camera.basis[0]+w[2]*camera.basis[2];
     const shake=clamp(Math.abs(w[1])*5+Math.abs(side)*2.2+(air.storm?.24*air.windGain:0));
     const flex=p.active?clamp(Math.abs(p.leftRate)+Math.abs(p.rightRate)+Math.abs(p.turn)*.24):0;

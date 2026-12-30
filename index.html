@@ -9,11 +9,12 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="description" content="Explora nubes volumétricas y atraviesa el cielo en un avión de papel.">
-  <title>NIMBUS LAB · TEMPEST</title>
+  <title>NIMBUS LAB · PRISM</title>
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="apple-touch-icon" href="./icon-192.png">
   <link rel="icon" type="image/png" href="./icon-192.png">
   <link rel="stylesheet" href="./style.css">
+  <link rel="stylesheet" href="./studio.css">
 </head>
 <body>
   <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -100,7 +101,7 @@
         </footer>
       </div>
       <section id="studio" aria-label="Atmósfera" class="glass" hidden>
-        <div class="sheetTitle"><h1>Atmósfera</h1><span>TEMPEST</span></div>
+        <div class="sheetTitle"><h1>Atmósfera</h1><span>PRISM</span></div>
         <button id="close" aria-label="Cerrar"><svg><use href="#cross"/></svg></button>
         <div class="scenarios" role="group" aria-label="Escenario">
           <button data-scene="studio"><svg><use href="#mark"/></svg>Nube</button>
@@ -125,6 +126,14 @@
           <div class="page light" id="page-light" role="tabpanel" aria-labelledby="tab-light" hidden>
             <label class="row">Iluminación<select id="light"></select></label>
             <label class="row">Óptica atmosférica<input type="checkbox" id="optics" checked></label>
+            <label class="row"><span>Destellos de lente<small class="prismLabel">PRISM OPTICS</small></span><input type="checkbox" id="flare"></label>
+            <label class="row">Estilo<select id="flareStyle">
+              <option value="0">Natural</option><option value="1">Prismatic</option>
+              <option value="2">Aperture</option><option value="3">Anamorphic</option><option value="4">Vintage</option>
+            </select></label>
+            <div class="slider"><div class="activityTitle"><label for="intensity">Intensidad de lente</label><output id="intensityValue" for="intensity"></output></div>
+              <input type="range" min="0" max="200" step="5" value="100" id="intensity">
+            </div>
           </div>
           <div class="page electric" id="page-electric" role="tabpanel" aria-labelledby="tab-electric" hidden>
             <div class="slider">
@@ -149,15 +158,28 @@
             <label class="row">Reducir destellos<input type="checkbox" id="reduced"></label>
           </div>
           <div class="page flight" id="page-flight" role="tabpanel" aria-labelledby="tab-flight" hidden>
+            <div class="slider"><div class="activityTitle"><label for="speed">Velocidad de vuelo</label><output id="speedValue" for="speed"></output></div>
+              <input type="range" min="25" max="150" step="5" value="100" id="speed">
+            </div>
             <div class="slider"><div class="activityTitle"><label for="wind">Intensidad del viento</label><output id="windValue" for="wind"></output></div>
               <input type="range" min="0" max="200" step="5" value="100" id="wind">
             </div>
+            <div class="slider"><div class="activityTitle"><label for="flexibility">Flexibilidad de alas</label><output id="flexibilityValue" for="flexibility"></output></div>
+              <input type="range" min="0.5" max="3" step="0.05" value="1.5" id="flexibility">
+            </div>
             <label class="row" id="viewRow" hidden>Vista de Paper<select id="perspective"><option value="0">Primera persona</option><option value="1">Tercera persona</option></select></label>
+            <button id="openPaper" class="restore" aria-haspopup="dialog"><svg><use href="#paper"/></svg>Paper Studio</button>
           </div>
           <div class="page water" id="page-water" role="tabpanel" aria-labelledby="tab-water" hidden>
             <label class="row">Humedad en lente y papel<input type="checkbox" id="waterEnabled" checked></label>
             <div class="slider"><div class="activityTitle"><label for="condensation">Condensación</label><output id="condensationValue" for="condensation"></output></div>
               <input type="range" min="0" max="200" step="5" value="100" id="condensation">
+            </div>
+            <div class="slider"><div class="activityTitle"><label for="size">Tamaño de gotas</label><output id="sizeValue" for="size"></output></div>
+              <input type="range" min="0.5" max="2.5" step="0.05" value="1" id="size">
+            </div>
+            <div class="slider"><div class="activityTitle"><label for="retention">Permanencia del agua</label><output id="retentionValue" for="retention"></output></div>
+              <input type="range" min="0.5" max="5" step="0.1" value="1" id="retention">
             </div>
           </div>
           <div class="page audio" id="page-audio" role="tabpanel" aria-labelledby="tab-audio" hidden>
@@ -170,10 +192,55 @@
         <button id="apply">Explorar</button>
       </section>
     </div>
+    <section id="paperStudio" hidden role="dialog" aria-modal="true" aria-labelledby="paperTitle">
+      <div class="paperHead">
+        <div class="paperBack"><button id="leavePaper" title="Regresar" aria-label="Regresar"><svg viewBox="0 0 24 24"><path d="m14 6-6 6 6 6"/></svg></button>
+          <h2 id="paperTitle">PAPER <span>STUDIO</span></h2></div>
+        <div class="sheetViews" role="group" aria-label="Vista">
+          <button id="showSheet" aria-pressed="true"><svg viewBox="0 0 24 24"><path d="M5 3h9l5 5v13H5zM14 3v5h5M9 13h6m-6 4h4"/></svg>Hoja</button>
+          <button id="showPlane" aria-pressed="false"><svg><use href="#paper"/></svg>Avión</button>
+        </div>
+        <button id="savePaper">Aplicar</button>
+      </div>
+      <div class="paperDesk">
+        <div id="workArea">
+          <div id="pageSurface">
+            <canvas id="inkPad" aria-label="Dibuja sobre la hoja"></canvas>
+            <svg id="unfold" aria-hidden="true"></svg>
+          </div>
+          <canvas id="planeProof" tabindex="0" hidden aria-label="Vista del avión. Arrastra para girar o usa las flechas."></canvas>
+          <span id="turnHint" hidden>Arrastra para girar</span>
+        </div>
+        <div id="inkTools">
+          <div class="penRow" role="group" aria-label="Herramientas">
+            <button data-pen="pen" title="Bolígrafo" aria-label="Bolígrafo"><svg viewBox="0 0 24 24"><path d="M4 20l2-6L17 3a2.83 2.83 0 0 1 4 4L10 18zM6 14l4 4m3-11 4 4M3 21l1-1"/></svg></button>
+            <button data-pen="marker" title="Marcador" aria-label="Marcador"><svg viewBox="0 0 24 24"><path d="m7 12 10-10 5 5-10 10zM8 13l-3 4 2 2 4-3M4 21l2-3m7-12 5 5"/></svg></button>
+            <button data-pen="highlighter" title="Resaltador" aria-label="Resaltador"><svg viewBox="0 0 24 24"><path d="m5 12 10-10 7 7-10 10zM6 13l-4 5h7l2-1m-9 5h13" stroke-width="2.2"/></svg></button>
+            <button data-pen="eraser" title="Borrador" aria-label="Borrador"><svg viewBox="0 0 24 24"><path d="m3 13 10-10a2 2 0 0 1 3 0l5 5a2 2 0 0 1 0 3L11 21H8l-5-5a2 2 0 0 1 0-3zM7 9l8 8m-5 4h11"/></svg></button>
+            <i></i>
+            <button id="inkUndo" title="Deshacer" aria-label="Deshacer"><svg viewBox="0 0 24 24"><path d="M4 9h10a6 6 0 0 1 0 12H9M9 4 4 9l5 5"/></svg></button>
+            <button id="inkRedo" title="Rehacer" aria-label="Rehacer"><svg viewBox="0 0 24 24"><path d="M20 9H10a6 6 0 0 0 0 12h5M15 4l5 5-5 5"/></svg></button>
+          </div>
+          <div id="swatches" role="group" aria-label="Colores">
+            <label class="colorWheel" title="Otro color"><input id="pigment" type="color" value="#285bc5" aria-label="Otro color"></label>
+          </div>
+          <div class="strokeWidth">
+            <label for="brushSize" id="penName">Marcador</label>
+            <input id="brushSize" type="range" min="2" max="72" step="1" value="18" aria-label="Grosor del trazo">
+            <span><i id="penSample"></i></span>
+          </div>
+          <div class="sheetActions">
+            <button id="showGuides" aria-pressed="true"><svg viewBox="0 0 24 24"><path d="M3 5h18v14H3zM4 18l8-13 8 13M12 8v2m0 3v2m0 3v1"/></svg>Guías</button>
+            <button id="inkClear">Limpiar hoja</button>
+          </div>
+          <button id="paperReset"><svg><use href="#reset"/></svg>Restaurar papel original</button>
+        </div>
+      </div>
+    </section>
     <div id="toast" role="status" hidden></div>
     <div id="loading" role="status">
       <svg><use href="#mark"/></svg>
-      <strong id="sceneTitle">NIMBUS LAB · TEMPEST</strong>
+      <strong id="sceneTitle">NIMBUS LAB · PRISM</strong>
       <div class="progress"></div>
       <span id="status">Formando la nube…</span>
       <button id="retry" hidden>Reintentar</button>

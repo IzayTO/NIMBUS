@@ -16,6 +16,7 @@ export const lights=[
 ];
 export const familyNames={original:'Cúmulo V1',humilis:'Cumulus humilis',mediocris:'Cumulus mediocris',congestus:'Cumulus congestus',cumulonimbus:'Cumulonimbus',stratocumulus:'Stratocumulus',altocumulus:'Altocumulus',stratus:'Stratus',cirrus:'Cirrus'};
 export const defaults=()=>({family:'original',number:782531,scene:'studio',light:0,rate:1,optics:true,activity:0,reduced:false,
+  speed:1,flexibility:1.5,size:1,retention:1,flare:false,style:0,intensity:1,
   bloom:1,reach:1,thickness:1,length:1,wind:1,condensation:1,water:true});
 
 // Mismo filtrado trilineal que WebGL. Las coordenadas son centros de texel.
@@ -112,7 +113,7 @@ export class Air {
   }
   // Consulta del volumen generado por el Worker, con el mismo umbral
   // de condensación. El detalle subvoxel más fino queda reservado a la GPU.
-  local(x,y,z){
+  local(x,y,z,detail=0){
     const k=1-this.growth;
     const g=this.evolution;
     if(k>0){
@@ -130,6 +131,15 @@ export class Air {
     d+=(this.noise(a,b,c,3)-.5)*.125+(this.noise(a,b,c,1)-.5)*.063;
     d-=(1-this.growth)*(.796+.089*y+.077*sin(2.61*x+z+this.fading*4));
     if(k>0)d-=g[3]*(.135*sin(x*2.57-z*1.81+g[0])+.053*cos(y*5.4+z*4.2-g[1]));
+    // En el disco solar y los canales visibles incluimos los mismos
+    // octavos de erosión que la marcha principal.
+    if(detail && Math.abs(d)<.24){
+      const X=(z+this.drift[1]*.65)*2.11+(this.noise(a,b,c,0)-.5)*.063;
+      const Y=(x+this.drift[2]*.65)*2.11+(this.noise(a,b,c,1)-.5)*.063;
+      const Z=(y+this.drift[0]*.65)*2.11+(this.noise(a,b,c,2)-.5)*.063;
+      d+=.086*(this.noise(X,Y,Z,3)-.52)+.046*(this.noise(X,Y,Z,2)-.5);
+      if(detail===2)d+=.047*(this.noise(Y*2.36,Z*2.36,X*2.36,3)-.51);
+    }
     return ramp(-.024,.112,d);
   }
   moisture(x,y,z){return this.local(x,y,z)}

@@ -1,0 +1,93 @@
+/* El escritorio se mide dentro del mismo escenario de la PWA. */
+.prismLabel{display:block;margin-top:2px;color:var(--warm);font-size:9px;font-weight:580;letter-spacing:.15em}
+#openPaper{padding:0 18px;background:#ffd79c12;border:1px solid #ffd79c4d;font-weight:560}
+#paperStudio{
+  --gutter:clamp(12px,2.6vmin,26px);
+  position:absolute;top:0;left:0;width:100%;height:100%;display:grid;grid-template-rows:auto minmax(0,1fr);
+  padding:calc(env(safe-area-inset-top,0px) + var(--gutter)) calc(env(safe-area-inset-right,0px) + var(--gutter))
+          calc(env(safe-area-inset-bottom,0px) + var(--gutter)) calc(env(safe-area-inset-left,0px) + var(--gutter));
+  background:radial-gradient(ellipse at 37% 19%,#41393d 0,#26252e 59%,#18181e);
+  overscroll-behavior:none;touch-action:none;animation:reveal .15s ease-out;
+  font-size:14px;gap:clamp(8px,2.3vmin,24px)
+}
+.paperHead,.paperDesk{width:100%;max-width:1360px;justify-self:center}
+.paperHead{display:grid;align-items:center;grid-template-columns:1fr auto 1fr}
+.paperBack,.sheetViews,.penRow,#swatches,.sheetActions,.strokeWidth{display:flex;align-items:center}
+.paperBack{gap:5px;min-width:0}
+.paperBack h2{font-size:13px;letter-spacing:.13em;font-weight:700;margin:0;white-space:nowrap}
+.paperBack h2 span{font-weight:460;color:var(--warm)}
+#leavePaper{margin-left:-6px}
+#leavePaper svg{width:23px;height:23px}
+.sheetViews{justify-self:center;border-radius:99px;padding:3px;background:#19181fba;border:1px solid #fff2}
+.sheetViews button{padding:0 18px;min-height:40px}
+.sheetViews button[aria-pressed=true],#savePaper{background:#fff9ef;color:#201d23}
+.sheetViews svg{width:17px;height:17px}
+#savePaper{min-height:44px;padding:0 21px;font-weight:610;justify-self:end}
+.paperDesk{display:grid;grid-template-columns:minmax(0,1fr) clamp(288px,31%,364px);gap:clamp(12px,3vmin,44px);min-height:0}
+#workArea{position:relative;display:grid;place-items:center;min-height:0;min-width:0;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
+#pageSurface{position:relative;box-shadow:0 11px 40px #100e1744,0 2px 3px #0004;background:white;border-radius:2px;overflow:hidden}
+#inkPad,#unfold{width:100%;height:100%;position:absolute;left:0;top:0}
+#inkPad{cursor:crosshair;touch-action:none}
+#unfold{pointer-events:none;opacity:.75;stroke:none}
+#planeProof{display:block;width:100%;height:100%;min-width:0;min-height:0;touch-action:none;cursor:grab;border-radius:20px}
+#planeProof:active{cursor:grabbing}
+#turnHint{position:absolute;bottom:12px;font-size:12px;color:#ddd5cc;background:#18172099;padding:8px 14px;border-radius:30px;pointer-events:none}
+#paperStudio.inspect .paperDesk{grid-template-columns:1fr;grid-template-rows:minmax(0,1fr)}
+#inkTools{
+  padding:10px 13px 7px;display:grid;align-content:center;align-self:center;
+  border-radius:22px;background:linear-gradient(164deg,#36313a,#232129);
+  box-shadow:0 10px 26px #100c1620,inset 0 1px #fff1;border:1px solid #ffffff20;
+  font-size:13px;gap:5px;min-width:0
+}
+#inkTools button{font-weight:510}
+#inkTools button:disabled,#savePaper:disabled{opacity:.32;pointer-events:none}
+.penRow,#swatches,.sheetActions{justify-content:space-between}
+.penRow{border-bottom:1px solid #fff1;padding-bottom:6px}
+.penRow i{height:20px;width:1px;background:#fff2}
+.penRow button{flex:1;min-width:0;max-width:48px;border-radius:13px}
+.penRow button[aria-pressed=true],#showGuides[aria-pressed=true]{color:var(--warm);background:#ffd79c19}
+#swatches button,.colorWheel{display:grid;place-items:center;position:relative;flex:1;min-width:0;min-height:44px}
+#swatches button::after,.colorWheel::after{content:"";width:24px;height:24px;border-radius:50%;background:var(--swatch);box-shadow:inset 0 0 0 1px #fff4}
+#swatches [aria-pressed=true]::after,.colorWheel.custom::after{box-shadow:0 0 0 2px #242029,0 0 0 4px #ffe0ac}
+.colorWheel::after{background:conic-gradient(#ee6366,#fdc565,#8dd482,#67c7e7,#817bee,#e464af,#ee6366)}
+.colorWheel.custom::after{background:var(--custom)}
+#pigment{position:absolute;opacity:0;top:0;left:0;width:100%;height:100%;cursor:pointer;border:0}
+.colorWheel:focus-within{outline:1px solid var(--warm);border-radius:50px}
+.strokeWidth{padding-inline:6px;gap:8px;color:#efe9e6}
+#brushSize{width:0;min-width:20px;flex:1;accent-color:var(--warm);margin:0;cursor:pointer;touch-action:none;height:42px}
+.strokeWidth span{display:grid;place-items:center;width:32px;height:32px;background:white;border-radius:50%}
+#penSample{display:block;border-radius:50%;border:1px solid #27222b2b}
+.sheetActions{border-top:1px solid #fff1;padding-top:5px}
+.sheetActions button{flex:1;border-radius:13px}
+#paperReset{color:#e3dadb;font-size:12.5px}
+#paperReset svg{width:16px;height:16px}
+@media(orientation:portrait),(min-height:700px) and (max-width:690px){
+  .paperHead{grid-template-columns:minmax(0,1fr) auto;row-gap:12px}
+  .sheetViews{grid-area:2/1/3/-1}
+  .paperDesk{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto}
+  #inkTools{width:min(100%,500px);justify-self:center}
+}
+@media(orientation:landscape) and (max-height:500px){
+  #paperStudio{--gutter:8px;gap:8px}
+  .paperDesk{gap:12px}
+  #inkTools{padding:6px 11px 3px;gap:2px}
+  .penRow{padding-bottom:3px}
+  .sheetActions{padding-top:3px}
+}
+@media(orientation:landscape) and (max-height:365px), (orientation:portrait) and (max-height:650px){
+  #inkTools{gap:0;padding:4px 8px}
+  #inkTools button,#swatches button,.colorWheel,#brushSize{min-height:38px;height:38px}
+  #paperStudio{gap:6px}
+  .paperHead{row-gap:6px}
+}
+@media(orientation:landscape) and (max-width:690px){
+  .paperDesk{grid-template-columns:minmax(0,1fr) 254px}
+  .paperBack h2{font-size:11px}
+  .sheetViews button{padding:0 10px}
+  #inkTools{padding-inline:6px}
+}
+@media(orientation:landscape) and (max-height:289px){
+  #inkTools{max-height:100%;overflow:auto;align-content:start;touch-action:pan-y}
+}
+@media(prefers-reduced-motion:reduce){#paperStudio{animation:none}}
+

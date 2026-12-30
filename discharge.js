@@ -101,7 +101,7 @@ void main(){
     frag=vec4(sqrt(energy/(1.+energy)));
 }`;
 
-export const scattering=`
+export const channelLight=`
 uniform sampler2D uDischarge,uRadiance;
 uniform vec4 uGrid;
 uniform vec4 uHeads[4],uAxes[4],uHues[4],uMist[4];
@@ -130,6 +130,8 @@ vec3 flash(vec3 p){
     }
     return scattering;
 }
+`;
+export const scattering=channelLight+`
 // Integral aproximada de una distribución de neblina localizada en la
 // transición del canal al aire libre. Su centro sigue al canal en 3D.
 vec3 veiling(vec3 rd,float T,float depth){

@@ -8,13 +8,9 @@ void main(){
     gl_Position = vec4(uv*2.0-1.0,0,1);
 }`;
 
-const header = `#version 300 es
-precision highp float;
-precision highp sampler3D;
-precision highp sampler2D;
-in vec2 uv;
-layout(location=0) out vec4 frag;
-
+// Las dos marchas (escena y distancia al papel) comparten densidad,
+// profundidad al sol, fase y dispersión múltiple.
+export const medium=`
 uniform sampler3D uField, uNoise;
 uniform vec3 uSun;
 uniform vec2 uLife;
@@ -59,6 +55,54 @@ vec3 encode(vec3 c){return sqrt(c/(1.+c));}
 vec3 decode(vec3 q){return q*q/max(vec3(.003),1.-q*q);}
 `;
 
+export const transport=`
+float depthAt(vec3 p) {
+    vec3 tc=fieldUV(p);
+    float count=uAtlas.z*uAtlas.w;
+    float z=clamp(tc.z*count-.5,.0,count-1.001);
+    float k=floor(z);
+    vec2 xy=clamp(tc.xy,.5/uAtlas.xy,1.-.5/uAtlas.xy);
+    vec2 a=vec2(mod(k,uAtlas.z),floor(k/uAtlas.z));
+    vec2 b=vec2(mod(k+1.,uAtlas.z),floor((k+1.)/uAtlas.z));
+    float d0=textureLod(uShadow,(a+xy)/uAtlas.zw,0.).r;
+    float d1=textureLod(uShadow,(b+xy)/uAtlas.zw,0.).r;
+    float d=mix(d0,d1,fract(z));
+    return d*d*(extinction/.32);
+}
+
+// Henyey-Greenstein, normalizada respecto de la fase isotrópica.
+float hg(float mu,float g) {
+    float den=max(.0001,1.+g*g-2.*g*mu);
+    return (1.-g*g)/(den*sqrt(den));
+}
+
+vec3 sunlightAt(float rho,float tau,float single,float multiple,float back,
+    vec3 p, vec3 solar, vec3 fillColor,vec2 s,float detailG) {
+    float powder=1.-exp(-4.2*rho);
+    // Sucesivas aproximaciones de dispersión, cada vez menos
+    // direccionales, con una longitud de transporte creciente.
+    float direct=single*exp(-tau*1.21);
+    float scatter=.55*multiple*exp(-tau*.39)
+                +.28*exp(-tau*.126)+.1*exp(-tau*.047);
+    float brightness=(direct+scatter)*(.63+.45*powder);
+    vec3 ambient=mix(vec3(.048,.038,.051),vec3(.101,.086,.122),s.g);
+    ambient*=.62+.37*smoothstep(-1.4,1.25,p.y)+.13*detailG;
+    // La base fina recibe luz reflejada desde las capas inferiores.
+    float baseLight=1.-smoothstep(-1.38,-1.12,p.y);
+    ambient+=baseLight*baseLight*solar*(.12+.53*back)*(.36+.64*s.g);
+    return ambient*fillColor+solar*brightness*(1.03-.32*back);
+}
+`;
+
+const header = `#version 300 es
+precision highp float;
+precision highp sampler3D;
+precision highp sampler2D;
+in vec2 uv;
+layout(location=0) out vec4 frag;
+
+${medium}`;
+
 // Volumen de profundidad óptica al sol, independiente del punto de vista.
 // Los primeros pasos se concentran cerca de la muestra para preservar el relieve.
 export const light = header + `
@@ -96,26 +140,7 @@ uniform vec3 uEye, uPreviousEye;
 uniform mat3 uCamera, uPreviousView;
 uniform int uMaxSteps, uQuality, uAirSteps;
 
-float depthAt(vec3 p) {
-    vec3 tc=fieldUV(p);
-    float count=uAtlas.z*uAtlas.w;
-    float z=clamp(tc.z*count-.5,.0,count-1.001);
-    float k=floor(z);
-    vec2 xy=clamp(tc.xy,.5/uAtlas.xy,1.-.5/uAtlas.xy);
-    vec2 a=vec2(mod(k,uAtlas.z),floor(k/uAtlas.z));
-    vec2 b=vec2(mod(k+1.,uAtlas.z),floor((k+1.)/uAtlas.z));
-    float d0=textureLod(uShadow,(a+xy)/uAtlas.zw,0.).r;
-    float d1=textureLod(uShadow,(b+xy)/uAtlas.zw,0.).r;
-    float d=mix(d0,d1,fract(z));
-    return d*d*(extinction/.32);
-}
-
-// Henyey-Greenstein, normalizada respecto de la fase isotrópica.
-float hg(float mu,float g) {
-    float den=max(.0001,1.+g*g-2.*g*mu);
-    return (1.-g*g)/(den*sqrt(den));
-}
-
+${transport}
 ${atmosphere}
 ${scattering}
 vec3 sky(vec3 rd, float mu, vec3 sunColor) {
@@ -230,19 +255,7 @@ void main() {
                 tau=max(0.,tau+(rho-density(s.r-.55-evaporation(coord)))*.57);
                 float opacity=1.-exp(-rho*extinction*ds);
                 float w=T*opacity;
-                float powder=1.-exp(-4.2*rho);
-                // Sucesivas aproximaciones de dispersión, cada vez menos
-                // direccionales, con una longitud de transporte creciente.
-                float direct=single*exp(-tau*1.21);
-                float scatter=.55*multiple*exp(-tau*.39)
-                            +.28*exp(-tau*.126)+.1*exp(-tau*.047);
-                float brightness=(direct+scatter)*(.63+.45*powder);
-                vec3 ambient=mix(vec3(.048,.038,.051),vec3(.101,.086,.122),s.g);
-                ambient*=.62+.37*smoothstep(-1.4,1.25,p.y)+.13*detail.g;
-                // La base fina recibe luz reflejada desde las capas inferiores.
-                float baseLight=1.-smoothstep(-1.38,-1.12,p.y);
-                ambient+=baseLight*baseLight*solar*(.12+.53*back)*(.36+.64*s.g);
-                vec3 source=ambient*uFill+solar*brightness*(1.03-.32*back);
+                vec3 source=sunlightAt(rho,tau,single,multiple,back,p,solar,uFill,s,detail.g);
                 if(uSlots>0)electric+=w*flash(world);
                 radiance+=w*source;
                 weightedDepth+=w*t;

@@ -12,8 +12,8 @@ export function environmentMenu(sound,read,apply,dismiss,message,live,view){
   const sections=['cloud','light','electric','flight','water','audio'];
   const levels=['Apagado','Actividad aislada','Muy ocasional','Ocasional','Ligera','Moderada',
     'Activa','Frecuente','Intensa','Muy intensa','Máxima'];
-  const multipliers=['bloom','reach','thickness','length'];
-  const percentages=['wind','condensation','volume'];
+  const multipliers=['bloom','reach','thickness','length','flexibility','size','retention'];
+  const percentages=['wind','condensation','volume','speed','intensity'];
   const sliders=[...multipliers,...percentages];
   let scene,current='cloud';
   try{
@@ -56,9 +56,13 @@ export function environmentMenu(sound,read,apply,dismiss,message,live,view){
     indicate();
     live('activity',+$('activity').value);
   };
-  for(const id of ['reduced','optics','waterEnabled']){
+  function enableWater(on){
+    for(const k of ['condensation','size','retention'])$(k).disabled=!on;
+  }
+  $('flareStyle').onchange=()=>live('style',+$('flareStyle').value);
+  for(const id of ['reduced','optics','waterEnabled','flare']){
     $(id).onchange=()=>{
-      if(id==='waterEnabled')$('condensation').disabled=!$(id).checked;
+      if(id==='waterEnabled')enableWater($(id).checked);
       live(id==='waterEnabled'?'water':id,$(id).checked);
     };
   }
@@ -84,7 +88,8 @@ export function environmentMenu(sound,read,apply,dismiss,message,live,view){
     seed.value=String(s.number);$('rate').value=String(s.rate);
     $('activity').value=String(s.activity);
     $('reduced').checked=s.reduced;$('optics').checked=s.optics;
-    $('waterEnabled').checked=s.water;$('condensation').disabled=!s.water;
+    $('waterEnabled').checked=s.water;enableWater(s.water);
+    $('flare').checked=s.flare;$('flareStyle').value=String(s.style);
     $('sound').checked=sound.enabled;
     for(const id of sliders){
       $(id).value=String(id==='volume'?Math.round(sound.level*100):percentages.includes(id)?Math.round(s[id]*100):s[id]);

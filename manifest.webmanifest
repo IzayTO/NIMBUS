@@ -1,8 +1,8 @@
 {
   "id": "./",
-  "name": "NIMBUS LAB · TEMPEST",
+  "name": "NIMBUS LAB · PRISM",
   "short_name": "Nimbus",
-  "description": "Nubes volumétricas, descargas eléctricas y vuelo en avión de papel.",
+  "description": "Dibuja tu avión de papel y explora las nubes volumétricas de Nimbus Lab.",
   "lang": "es-MX",
   "start_url": "./",
   "scope": "./",

@@ -1,3 +1,4 @@
+import {paperStudio,loadSheet} from './studio.js';
 import {createRenderer,loadVolume,profiles} from './renderer.js';
 import {Camera,gestures} from './camera.js';
 
@@ -23,6 +24,40 @@ let pixelBudget=profiles[quality].pixels, cooldown=0, slow=0, fast=0;
 let frames=0, elapsed=0, ready=false, pendingSync=null;
 let wantStats=false, sunWasMoving=false, isResting=false;
 
+let editor,editing=false,design=null,canStore=true;
+const sheetReady=loadSheet().then(value=>{
+  design=value;renderer?.setArt(value);if(plane.active)wake();
+}).catch(()=>{canStore=false;});
+
+function previewPaper(art,ratio,yaw,pitch){
+  if(lost||!renderer||!ready)return null;
+  if(resizeNeeded)fit();
+  renderer.preview(art,ratio,yaw,pitch);
+  return canvas;
+}
+function returnFromPaper(art,note){
+  const changed=design!==art;
+  design=art;renderer?.setArt(design);
+  editing=false;
+  ui.hidden=false;ui.inert=false;
+  if(changed&&plane.active)showPanels();
+  else $('openPaper').focus({preventScroll:true});
+  resetTimings();wake();
+  if(note)message(note);
+}
+$('openPaper').onclick=async()=>{
+  if(!ready||lost||busy||editing)return;
+  await sheetReady;
+  if(!ready||lost||busy||editing||$('studio').hidden)return;
+  if(!editor)editor=paperStudio(design,previewPaper,returnFromPaper,canStore);
+  clearInput();plane.release();sound.quiet();
+  editing=true;
+  cancelAnimationFrame(request);request=0;
+  ui.hidden=true;ui.inert=true;
+  $('toast').hidden=true;
+  editor.open();
+};
+
 function message(text){
   clearTimeout(toastTimer);
   $('toast').textContent=text;
@@ -40,7 +75,7 @@ function fail(error){
 }
 $('retry').onclick=()=>location.reload();
 function schedule(){
-  if(!request && ready && !busy && !lost && !document.hidden)request=requestAnimationFrame(frame);
+  if(!editing && !request && ready && !busy && !lost && !document.hidden)request=requestAnimationFrame(frame);
 }
 function wake(){
   idleFrames=0;
@@ -114,7 +149,7 @@ function adapt(now,ms){
 }
 function frame(now){
   request=0;
-  if(!ready || busy || lost || document.hidden)return;
+  if(editing || !ready || busy || lost || document.hidden)return;
   const delta=last?now-last:16.67;
   if(last && delta<14.2){schedule();return;}
   try {
@@ -181,6 +216,7 @@ function adjust(id,value){
   if(id==='activity'||id==='reduced'||id==='length')air.electric.tune(air);
   if(!settings.water||settings.condensation===0)lens.clear();
   if(!settings.water)plane.wetness=0;
+  if(id==='size'&&!playing&&plane.active){lens.scale=value;lens.pack(aspect);}
   diagnostic();wake();
 }
 const toggleEnvironment=environmentMenu(sound,()=>settings,applySettings,()=>{showPanels();wake()},message,adjust,{
@@ -360,6 +396,7 @@ $('stats').onclick=()=>{wantStats=$('metrics').hidden;showPanels();};
 const clearInput=gestures(canvas,camera,{
   begin:()=>{
     // El gesto que cierra un panel no se transfiere a la cámara.
+    if(editing)return false;
     if(!$('studio').hidden||!$('qualities').hidden){showPanels();return false;}
     return ready&&!busy&&!lost;
   },
@@ -368,6 +405,7 @@ const clearInput=gestures(canvas,camera,{
   wake
 });
 window.addEventListener('keydown',e=>{
+  if(editing){if(e.key==='Escape')editor.back();return;}
   if(e.ctrlKey||e.altKey||e.metaKey)return;
   if(e.key==='Escape'){hide(false);return;}
   if(!ready||busy||e.repeat||!$('studio').hidden)return;
@@ -381,11 +419,12 @@ window.addEventListener('keydown',e=>{
   if(e.code==='Space' && e.target.tagName!=='BUTTON'){e.preventDefault();setPlaying(!playing);}
 });
 window.addEventListener('keyup',e=>plane.keys.delete(e.key.toLowerCase()));
-window.addEventListener('pointerup',()=>sound.resume(),{passive:true});
-window.addEventListener('blur',()=>plane.release());
+window.addEventListener('pointerup',()=>{if(!editing)sound.resume();},{passive:true});
+window.addEventListener('blur',()=>{plane.release();if(editing)editor.finish();});
 window.addEventListener('pagehide',()=>{plane.release();sound.quiet()});
 function invalidate(){
   resizeNeeded=true;
+  if(editing)editor.fit();
   resetTimings();
   wake();
 }
@@ -404,7 +443,7 @@ canvas.addEventListener('webglcontextlost',e=>{
   renderer=null; pendingSync=null;
   loader.hidden=false;
   loader.classList.remove('ready');
-  $('sceneTitle').textContent='NIMBUS LAB · TEMPEST';
+  $('sceneTitle').textContent='NIMBUS LAB · PRISM';
   $('status').textContent='Recuperando el renderizador…';
   clearInput();
   setTimeout(()=>{if(lost)$('retry').hidden=false;},5500);
@@ -413,7 +452,9 @@ function initialize(){
   if(lost || busy || !data || ready)return;
   try{
     renderer=createRenderer(gl,data);
+    renderer.setArt(design);
     ready=true;
+    if(editing){loader.hidden=true;loader.classList.add('ready');}
     $('retry').hidden=true;
     invalidate();
   }catch(e){if(!gl.isContextLost())fail(e);}

@@ -5,7 +5,7 @@ const {sin,cos,hypot,exp,random,PI,cbrt}=Math;
 const BEADS=1024, FILMS=88;
 // La misma llamada instanciada dibuja las gotas y sus residuos capilares.
 export const DROP_LIMIT=BEADS+FILMS;
-const CELL=.062, ROW=128;
+const CELL=.087, ROW=128;
 const mix=(x,y,k)=>x+(y-x)*k;
 
 export class Lens {
@@ -21,7 +21,7 @@ export class Lens {
     for(const d of this.list)d.r=0;
     for(const f of this.films)f.r=0;
     this.count=this.beads=this.cover=this.credit=this.exposure=this.lastV=0;
-    this.cluster=this.nextFilm=this.soak=0;
+    this.cluster=this.nextFilm=this.soak=0;this.scale=this.hold=1;
   }
   trace(d,merge){
     const f=this.films[this.nextFilm];
@@ -54,7 +54,7 @@ export class Lens {
     const micro=.515-.073*(amount-1), medium=.879-.031*(amount-1);
     const r=size<micro?.00115+random()**1.55*.0052:
             size<medium?.006+random()*.0069:.0127+random()*.0069;
-    d.x=x;d.y=y;d.age=d.vx=d.vy=d.tail=d.strain=0;
+    d.x=x;d.y=y;d.age=d.weathering=d.vx=d.vy=d.tail=d.strain=0;
     d.traceAt=.11+random()*.24;d.target=-1;d.phase=random()*6.2832;
     d.adhesion=.34+.65*random();
     d.contact=.38+.48*random();
@@ -70,7 +70,13 @@ export class Lens {
       return;
     }
     this.lite=lite;
-    const wet=plane.moist,v=plane.v,p=plane.pose;
+    const wet=plane.moist,v=plane.airspeed??plane.v,p=plane.pose;
+    const size=air.settings.size??1, hold=air.settings.retention??1;
+    this.scale=mix(this.scale,size,this.count?1-exp(-dt*9):1);
+    this.hold=mix(this.hold,hold,this.count?1-exp(-dt*10):1);
+    const evaporation=dt/this.hold, grip=Math.pow(this.hold,.26);
+    const contact=Math.min(2.5,this.scale);
+    const mobileScale=Math.sqrt(contact);
     this.soak=mix(this.soak,wet,1-exp(-dt*(wet>.5?.224:.74)));
     const accel=clamp((v-(this.lastV||v))/Math.max(.001,dt),-.55,.55);
     this.lastV=v;
@@ -84,7 +90,7 @@ export class Lens {
     const response=1-exp(-dt*7.8);
     const beads=this.list, max=Math.round((lite?640:BEADS)*Math.min(1,.19+.81*amount));
     for(const f of this.films)if(f.r){
-      f.age+=dt*(1-.48*wet);
+      f.age+=evaporation*(1-.48*wet);
       if(f.age>=f.life)f.r=0;
     }
     this.credit=Math.min(90,this.credit+dt*this.exposure*(123+v*235)*area*amount);
@@ -95,14 +101,15 @@ export class Lens {
       const d=beads[i];
       if(!d.r)continue;
       d.age+=dt;
+      d.weathering=(d.weathering??0)+evaporation;
       const pinned=d.adhesion;
-      d.r-=dt*(d.dry+(.28-.13*pinned)*d.r)*(.017+dry+(d.age>d.life?.86:0));
+      d.r-=evaporation*(d.dry+(.28-.13*pinned)*d.r)*(.017+dry+(d.weathering>d.life?.86:0));
       if(d.r<.00054){d.r=0;continue}
       const sx=fx+shear*(d.x-.5), sy=fy+shear*(d.y-.45);
       const stress=hypot(sx,sy)+.052*v;
-      const slip=ramp(.006,.024,d.r*(.68+stress*4.3)/(.64+.72*pinned));
+      const slip=ramp(.006,.024,d.r*(.68+stress*4.3)*mobileScale/((.64+.72*pinned)*grip));
       const release=ramp(.025,.032,d.r)+ramp(.26,.52,stress)*slip;
-      const mobility=slip*(.58+.7*slip+2.75*release);
+      const mobility=slip*(.58+.7*slip+2.75*release)/grip;
       d.vx=mix(d.vx,sx*mobility,response);
       d.vy=mix(d.vy,(sy-.105*release)*mobility,response);
       d.x+=d.vx*dt/W; d.y+=d.vy*dt/H;
@@ -131,7 +138,8 @@ export class Lens {
             const b=beads[j];
             if(!b.r||b.target>=0||b.r>.028||d.r>.028)continue;
             const dx=(b.x-d.x)*W, dy=(b.y-d.y)*H;
-            if(dx*dx+dy*dy>.955*(b.r+d.r)**2)continue;
+            const touching=Math.min(.043,b.r*contact)+Math.min(.043,d.r*contact);
+            if(dx*dx+dy*dy>.955*touching*touching)continue;
             if(d.r<b.r)d.target=j;
             else b.target=i;
             break search;
@@ -144,7 +152,7 @@ export class Lens {
       if(!d.r)continue;
       if(d.target>=0){
         const b=beads[d.target];
-        if(!b.r||b.target>=0||hypot((d.x-b.x)*W,(d.y-b.y)*H)>1.65*(d.r+b.r)){
+        if(!b.r||b.target>=0||hypot((d.x-b.x)*W,(d.y-b.y)*H)>1.65*contact*(d.r+b.r)){
           d.target=-1;
         }else{
           if(d.r>.0037&&b.r>.005&&random()<(lite?.04:.14))this.trace(b,true);
@@ -161,23 +169,34 @@ export class Lens {
     }
     // A 100% la reserva equivale a un velo ligero. La fracción mayor
     // sólo se alcanza tras una inmersión prolongada y con el control alto.
-    const budget=Math.min(.147,(.060+.024*this.exposure+.016*this.soak)*
-      (amount<1?amount:1+(amount-1)*(.21+.28*this.soak)))*area;
+    const ceiling=(lite?.165:.222)*area;
+    // Una lente ya saturada deja de nuclear gotas nuevas. Así, con
+    // radios grandes, las gotas individuales retienen su aumento óptico.
+    const budget=Math.min(ceiling/(this.scale*this.scale),Math.min(.147,(.060+.024*this.exposure+.016*this.soak)*
+      (amount<1?amount:1+(amount-1)*(.21+.28*this.soak)))*area);
     for(const d of beads){
       if(!d.r&&n<max&&this.credit>=1&&areaWet<budget){
         this.deposit(d,wet,amount,W,H);
         this.credit--;n++;areaWet+=PI*d.r*d.r;
       }
     }
-    this.pack(aspect);
+    // Se conserva la distribución de masa. Al agotar el presupuesto de
+    // área limitamos la huella de las gotas, sin tocar el caudal de entrada.
+    this.pack(aspect,areaWet);
   }
-  pack(aspect){
+  pack(aspect,areaWet){
+    if(areaWet===undefined){
+      areaWet=0;
+      for(const d of this.list)areaWet+=PI*d.r*d.r;
+    }
+    const ceiling=(this.lite?.165:.222)*Math.max(aspect,1/aspect);
+    const scale=Math.min(this.scale,Math.sqrt(ceiling/Math.max(1e-9,areaWet)));
     let total=0,count=0;
     const b=this.buffer;
     for(const d of this.list){
       if(!d.r)continue;
-      const r=d.r*ramp(0,.112,d.age+.008);
-      if(r<.0001)continue;
+      const r=Math.min(.043,d.r*scale)*ramp(0,.112,d.age+.008);
+      if(r<(this.lite?.00091:.00032))continue;
       const i=12*count++;
       total+=PI*r*r;
       b[i]=d.x;b[i+1]=d.y;b[i+2]=r;b[i+3]=d.phase;
@@ -190,7 +209,7 @@ export class Lens {
     for(const f of this.films){
       if(!f.r)continue;
       const i=12*count++, t=f.age/f.life;
-      b[i]=f.x;b[i+1]=f.y;b[i+2]=f.r*(1-.32*t*t);b[i+3]=f.phase;
+      b[i]=f.x;b[i+1]=f.y;b[i+2]=f.r*Math.min(1.55,scale)*(1-.32*t*t);b[i+3]=f.phase;
       b[i+4]=f.ax;b[i+5]=f.ay;b[i+6]=f.stretch;b[i+7]=0;
       b[i+8]=.16*(1-t);b[i+9]=1;b[i+10]=1;b[i+11]=2;
     }

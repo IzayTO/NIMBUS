@@ -1,3 +1,4 @@
+import {modelScale} from './folds.js';
 import {clamp,ramp} from './air.js';
 
 const {sin,cos,atan2,exp,abs,hypot}=Math, H=1/120;
@@ -9,14 +10,14 @@ function axes(m,yaw,pitch,bank){
   m[3]=z*b-x*v*a;m[4]=u*a;m[5]=x*b+z*v*a;
   m[6]=x*u;m[7]=v;m[8]=-z*u;
 }
-const makePose=()=>({x:0,y:0,z:0,yaw:0,bank:0,pitch:0,left:0,right:0});
+const makePose=()=>({x:0,y:0,z:0,yaw:0,bank:0,pitch:0,left:0,right:0,twistL:0,twistR:0});
 
 export class Glider {
   constructor(){
     this.current=makePose();this.previous=makePose();this.pose=makePose();
     this.axes=new Float32Array(9);this.offset=new Float32Array(3);
     this.wind=new Float32Array(3);this.tip=new Float32Array(3);
-    this.flex=new Float32Array(2);
+    this.flex=new Float32Array(2);this.twist=new Float32Array(2);
     this.keys=new Set();
     this.active=false;
   }
@@ -43,6 +44,9 @@ export class Glider {
     Object.assign(this.previous,s);Object.assign(this.pose,s);
     this.recovering=false;this.v=.47;this.path=-.054;this.rollVelocity=this.pitchVelocity=0;
     this.turn=this.pull=this.leftRate=this.rightRate=0;
+    this.torqueL=this.torqueR=0;
+    this.cruise=air.settings.speed??1;this.airspeed=this.v*this.cruise;
+    this.compliance=air.settings.flexibility??1.5;
     this.acc=this.follow=this.targetView=this.clock=0;
     this.camPitch=this.camBank=this.trailYaw=0;
     this.wetness=this.moist=0;this.sun=1;this.active=true;
@@ -110,8 +114,13 @@ export class Glider {
     this.path=clamp(this.path+H*(lift*bankCos-g*cos(this.path))/v,-.98,.91);
     const yawRate=.84*this.turn+.66*g*Math.tan(s.bank)/Math.max(.36,v)+.34*avoid*side;
     s.yaw+=H*(yawRate+.021*w[0]);
-    let vx=this.v*cos(this.path)*sin(s.yaw)+w[0];
-    let vz=-this.v*cos(this.path)*cos(s.yaw)+w[2];
+    // v es la velocidad equivalente del planeador asistido. Mantener la
+    // reserva de sustentación y la autoridad de giro al volar despacio.
+    this.cruise=damp(this.cruise,air.settings.speed??1,3.85,H);
+    this.airspeed=this.v*this.cruise;
+    const drift=Math.min(1,Math.sqrt(this.cruise));
+    let vx=this.airspeed*cos(this.path)*sin(s.yaw)+w[0]*drift;
+    let vz=-this.airspeed*cos(this.path)*cos(s.yaw)+w[2]*drift;
     // Frenar sólo la componente exterior. El avión puede deslizarse en
     // tangente. Con el límite encogido se recupera la región sin cortes.
     if(radius>.71){
@@ -120,20 +129,31 @@ export class Glider {
       const brake=Math.max(0,vx*nx+vz*nz)*ramp(.71,1,radius)+.35*ramp(.96,1.22,radius);
       vx-=nx*brake;vz-=nz*brake;
     }
-    let vy=this.v*sin(this.path)+.68*w[1];
+    let vy=this.airspeed*sin(this.path)+.68*w[1]*drift;
     vy-=Math.max(0,vy)*downAssist+Math.min(0,vy)*upAssist;
     vy+=.18*(upAssist-downAssist);
     s.x+=H*vx;s.z+=H*vz;s.y+=H*vy;
 
     // Dos resortes amortiguados, con velocidad local y gradiente transversal.
+    this.compliance=damp(this.compliance,air.settings.flexibility??1.5,5,H);
+    const load=this.airspeed*this.airspeed, soft=this.compliance;
     for(let side=-1;side<=1;side+=2){
       const tip=air.wind(s.x+side*.27*cos(s.yaw),s.y-.08*side*sin(s.bank),s.z+side*.27*sin(s.yaw),air.time,this.tip,this.moist);
       const k=side<0?'left':'right', r=side<0?'leftRate':'rightRate';
       const pulse=air.windSample(s.x*.38+side*.104,s.y*.31+this.clock*.29,s.z*.26+this.clock*.63,2)-.5;
-      const pressure=.036*lift+.042*v*v+.154*tip[1]+side*(.012*this.rollVelocity+.063*tip[0])+.021*this.pitchVelocity;
-      const target=clamp(pressure+pulse*air.windGain*(.016+.036*v+.093*abs(gust)+.05*stall),-.051,.112);
-      this[r]+=H*(340*(target-s[k])-13*this[r]);
-      s[k]+=H*this[r];
+      const gradient=tip[1]-w[1];
+      const shear=side*(.012*this.rollVelocity+.066*tip[0]);
+      const pressure=.026*lift+.031*load+.145*tip[1]+.20*gradient+shear+.019*this.pitchVelocity;
+      const eddy=pulse*air.windGain*(.037+.057*this.airspeed+.115*abs(gust)+.04*stall+.028*this.moist);
+      const target=.157*Math.tanh((pressure+eddy)*soft/.157);
+      this[r]+=H*((306-24*soft)*(target-s[k])-14*this[r]);
+      s[k]=clamp(s[k]+H*this[r],-.155,.178);
+      // El borde de salida responde al gradiente y al cambio de carga
+      // con su propio desfase. El vértice de la quilla permanece fijo.
+      const twist=side<0?'twistL':'twistR', rate=side<0?'torqueL':'torqueR';
+      const moment=soft*(.058*gradient+.28*eddy+shear*.27)+.024*this[r];
+      this[rate]+=H*(520*(.035*Math.tanh(moment/.035)-s[twist])-19*this[rate]);
+      s[twist]+=this[rate]*H;
     }
   }
   update(dt,aspect,camera,air,playing){
@@ -144,6 +164,7 @@ export class Glider {
     const p=this.pose,a=this.previous,b=this.current,f=clamp(this.acc/H);
     for(const key in p)p[key]=a[key]+f*(b[key]-a[key]);
     this.flex[0]=p.left;this.flex[1]=p.right;
+    this.twist[0]=p.twistL;this.twist[1]=p.twistR;
     axes(this.axes,p.yaw,p.pitch,p.bank);
     this.follow=damp(this.follow,this.targetView,5.6,dt);
     if(abs(this.follow-this.targetView)<.001)this.follow=this.targetView;
@@ -166,14 +187,14 @@ export class Glider {
     o[2]=-.4+( .4-away)*follow;
     for(let i=0;i<3;i++){
       const pos=i===0?p.x:i===1?p.y:p.z;
-      camera.eye[i]=pos+.076*(o[0]*this.axes[i]+o[1]*this.axes[i+3]+o[2]*this.axes[i+6]);
+      camera.eye[i]=pos+modelScale*(o[0]*this.axes[i]+o[1]*this.axes[i+3]+o[2]*this.axes[i+6]);
     }
     const humidity=.6*air.moisture(...camera.eye)+.4*air.moisture(p.x,p.y,p.z);
     this.inVapor=humidity>.009;
     this.moist=damp(this.moist,humidity,6,dt);
     if(!air.settings.water)this.wetness=0;
     else if(playing)this.wetness=damp(this.wetness,this.moist,
-      this.moist>this.wetness?.89:.098+.13*this.sun+.11*this.v,dt);
+      this.moist>this.wetness?.89:.098+.13*this.sun+.11*this.airspeed,dt);
     this.sun=damp(this.sun,air.sunlight(p.x,p.y,p.z,camera.sun),8,dt);
     camera.moving=playing||this.follow!==this.targetView;
     return camera.moving;
