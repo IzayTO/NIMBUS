@@ -212,6 +212,14 @@ function frame(now){
 
 function adjust(id,value){
   if(!ready||busy||lost||settings[id]===value)return;
+  if(id==='backdrop'){
+    const bank=settings.spectra;
+    if(bank.mode!=='void'||bank.void.space===value)return;
+    // El fondo queda fuera del historial de la luz y del volumen.
+    bank.void.space=value;
+    rememberSpectrum(settings,camera.goal);
+    wake();return;
+  }
   if(id==='godRays'){
     settings.spectra.godRays=value;
     rememberSpectrum(settings,camera.goal);

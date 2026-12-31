@@ -362,7 +362,9 @@ void main() {
     weight*=1.-.72*smoothstep(.134,.41,max(delta.x,max(delta.y,delta.z)));
     // Sólo el primer destino se reproyecta. Una descarga no deja energía
     // en la historia de la nube, ni siquiera al apagarse entre dos cuadros.
-    transientLight=uSlots>0?vec4(encode(electric*uExposure),1.):vec4(0.);
+    // T procede de la misma integral que oculta el Sol. Espacio la lee
+    // en el alfa eléctrico o, si no hay descargas, en un único canal R8.
+    transientLight=uSlots>0?vec4(encode(electric*uExposure),T):vec4(T,0.,0.,0.);
     frag=vec4(mix(code,hist.rgb,weight),depth);
 }`;
 

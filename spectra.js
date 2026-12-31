@@ -15,7 +15,7 @@ export function defaultSpectra(){
   return {
     mode:'natural',godRays:1,
     natural:{...lens(),light:0},
-    void:{...lens(),solar:'#ffffff',ambient:'#dce8ff',linked:false,power:1,fill:.48,saturation:1,halo:.8},
+    void:{...lens(),space:false,solar:'#ffffff',ambient:'#dce8ff',linked:false,power:1,fill:.48,saturation:1,halo:.8},
     chroma:{...lens(),solar:'#bba5eb',ambient:ambientTone('#bba5eb'),linked:true,power:1,fill:.74,saturation:1,halo:.72}
   };
 }
@@ -83,7 +83,7 @@ export function restoreSpectra(env){
     for(const mode of modes){
       const src=saved?.[mode],dst=bank[mode];
       if(!src)continue;
-      for(const field of ['linked','optics','flare']){
+      for(const field of ['linked','optics','flare','space']){
         if(field in dst&&typeof src[field]==='boolean')dst[field]=src[field];
       }
       for(const k of ['solar','ambient']){

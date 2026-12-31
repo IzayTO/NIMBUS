@@ -172,6 +172,15 @@ function spectraControls(read,live,refreshOptics){
   const bank=()=>read().spectra||defaultSpectra();
   const pressed=(el,value)=>el.setAttribute('aria-pressed',String(value));
   const rays=$('godRays'),resetRays=$('resetRays');
+  const black=$('blackSky'),space=$('spaceSky');
+  function showBackground(){
+    const b=bank();
+    $('voidBackground').hidden=b.mode!=='void';
+    $('colorPanel').classList.toggle('isolated',b.mode==='void');
+    pressed(black,!b.void.space);pressed(space,b.void.space);
+  }
+  black.onclick=()=>{live('backdrop',false);showBackground();};
+  space.onclick=()=>{live('backdrop',true);showBackground();};
   function displayRays(){
     describe('godRays');
     resetRays.disabled=+rays.value===100;
@@ -190,6 +199,7 @@ function spectraControls(read,live,refreshOptics){
     for(const k in buttons)pressed(buttons[k],mode===k);
     $('spectraGroups').hidden=standard;
     $('naturalLight').hidden=!standard;
+    showBackground();
     rays.value=String(Math.round(100*bank().godRays));
     displayRays();
     for(const id in views){

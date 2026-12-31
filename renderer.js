@@ -6,6 +6,7 @@ import {arcVertex,arcFragment} from './discharge.js';
 import {paperVS,paperFS,paperVertices} from './paper.js';
 import {ramp} from './air.js';
 import {lightingFor} from './spectra.js';
+import {createStarField} from './space.js';
 import {vertex, light, volume, glow, finish, charge, electricGlow} from './shaders.js';
 
 export const profiles = [
@@ -168,6 +169,7 @@ export function createRenderer(gl,data) {
   function draw(){ gl.drawArrays(gl.TRIANGLES,0,3); }
   function resize(w,h){
     if(buffers[0]?.width===w && buffers[0].height===h) return;
+    releaseSkyMask();
     releaseTargets();
     for(const b of buffers) b.dispose();
     const layer=d=>surface(gl,Math.max(1,Math.round(w/d)),Math.max(1,Math.round(h/d)));
@@ -200,20 +202,29 @@ export function createRenderer(gl,data) {
     illumination=lastAir=null;
     lastGrid=-1;versions.fill(-1);sent.fill(0);
   }
-  // Dos FBO sin duplicar texturas. Comparten la misma salida eléctrica y
-  // alternan el color base de la nube. Fuera de la descarga sólo se escribe
-  // el destino normal de AERIS.
-  function createTargets(w,h,lite){
-    const light=surface(gl,w,h);
-    const pair=buffers.slice(0,2).map(target=>{
+  // La segunda salida se comparte entre ambos cuadros del historial.
+  // Puede contener luz eléctrica y transmitancia o sólo transmitancia.
+  function pairedTargets(w,h,extra){
+    return buffers.slice(0,2).map(target=>{
       const buffer=gl.createFramebuffer();
       gl.bindFramebuffer(gl.FRAMEBUFFER,buffer);
       gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,target.tex.id,0);
-      gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT1,gl.TEXTURE_2D,light.tex.id,0);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT1,gl.TEXTURE_2D,extra.tex.id,0);
       gl.drawBuffers([gl.COLOR_ATTACHMENT0,gl.COLOR_ATTACHMENT1]);
-      if(gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE)throw Error('No se pudo separar la luz eléctrica');
+      if(gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE)throw Error('No se pudo separar la luz del volumen');
       return {width:w,height:h,buffer};
     });
+  }
+  let stars=null,skyMask=null;
+  function releaseSkyMask(){
+    if(!skyMask)return;
+    for(const f of skyMask.pair)gl.deleteFramebuffer(f.buffer);
+    skyMask.visibility.dispose();
+    skyMask=null;
+  }
+  function createTargets(w,h,lite){
+    const light=surface(gl,w,h);
+    const pair=pairedTargets(w,h,light);
     const level=n=>surface(gl,Math.max(1,Math.round(w/n)),Math.max(1,Math.round(h/n)));
     return {pair,light,lite,local:level(lite?4:3),wide:level(lite?16:9)};
   }
@@ -493,6 +504,8 @@ export function createRenderer(gl,data) {
   function render(camera,air,quality,plane,lens,lite) {
     const time=air.age,move=camera.moving,changingSun=camera.sunMoving;
     const env=air.settings,lighting=lightingFor(env);
+    const space=lighting.id===7 && env.spectra.void.space;
+    if(!space && skyMask)releaseSkyMask();
     // Ajustar sólo la historia dentro del cono de dispersión. Al apagar
     // los haces se elimina su residuo desde el primer fotograma.
     const rays=env.spectra?.godRays??1;
@@ -517,7 +530,7 @@ export function createRenderer(gl,data) {
     }
     // Entre rayos, una escena sin ninguna fuente no tiene radiancia.
     // La simulación, la cámara y el audio siguen su curso en app.js.
-    if(lighting.id===7 && !lighting.strength && !air.electric.active){
+    if(lighting.id===7 && !space && !lighting.strength && !air.electric.active){
       history=0;
       if(!env.activity&&(electric||illumination))releaseElectric();
       if(!plane.active)discardLayer();
@@ -549,7 +562,13 @@ export function createRenderer(gl,data) {
     }
     const src=buffers[read], dst=buffers[1-read], {width:w,height:h}=dst;
     discharge(camera,air,w,h,quality,lite);
-    start(scene,span?electric.pair[1-read]:dst);
+    // En tormenta T cabe en el alfa libre de TEMPEST. Entre descargas
+    // basta un canal R8 a resolución interna, sólo si se ve el espacio.
+    if(space && !span && !skyMask){
+      const visibility=surface(gl,w,h,true);
+      skyMask={visibility,pair:pairedTargets(w,h,visibility)};
+    }
+    start(scene,span?electric.pair[1-read]:space?skyMask.pair[1-read]:dst);
     scene.tex('uField',0,grid);
     scene.tex('uNoise',1,detail);
     scene.tex('uShadow',2,maps[map].tex);
@@ -600,6 +619,10 @@ export function createRenderer(gl,data) {
     post.v2('uSize',w,h);
     post.f('uSharp',move ? .27 : .62);
     draw();
+    if(space){
+      if(!stars)stars=createStarField(gl,compile);
+      stars.draw(camera,dst.tex,span?electric.light.tex:skyMask.visibility.tex,span);
+    }
     let ghostsVisible=0;
     if(env.flare && env.intensity>0){
       if(!lensFlare)lensFlare=new Prism();
@@ -624,6 +647,7 @@ export function createRenderer(gl,data) {
     history=frame=0; oldMap=-1;versions.fill(-1);
   }
   return {resize,render,replace,preview,setArt,reset(){history=frame=0;},dispose(){
+    stars?.dispose();releaseSkyMask();
     if(vapor){gl.deleteBuffer(stripBuffer);gl.deleteVertexArray(stripVAO);gl.deleteProgram(vapor.program);}
     if(opticalPass){ghosts.dispose();gl.deleteProgram(opticalPass.program);}
     setArt(null);releaseElectric();for(const batch of channels)batch.dispose();drops.dispose();discardLayer();
